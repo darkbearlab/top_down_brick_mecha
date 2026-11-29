@@ -1448,7 +1448,7 @@ function updateReticle(show) {
   const p = player;
   for (const s of SLOTS) {
     const g = p.guns[s], side = s.slice(-1);
-    let txt = 'NaN', bad = false;
+    let txt = '', bad = false;   // 沒裝武器的槽：不顯示（原本寫 'NaN'，會在準星旁邊跑出來）
     if (g) {
       if (p.parts[s]?.broken) { txt = '×'; bad = true; }
       else if (g.def.kind === 'shield') txt = p.shield ? `盾${Math.ceil(p.shield.hp)}` : '';
@@ -1545,7 +1545,7 @@ function viewExtents() {
 // ---------- 主迴圈 ----------
 const TICK = location.search.includes('tick');
 const nextFrame = TICK ? cb => setTimeout(() => cb(performance.now()), 16) : requestAnimationFrame;
-let last = performance.now(), lastLocks = 0, garageK = 0, watchK = 1, killK = 0;
+let last = performance.now(), lastLocks = 0, garageK = 0, watchK = 1, killK = 0, shK = 0, occK = 0;   // shK：越肩（滑鼠轉向）鏡頭的混合比例；occK：機體正後方有岩塊 → 鏡頭抬回俯視的比例
 function frame(t) {
   nextFrame(frame);
   const ms = t - last;
@@ -1679,7 +1679,11 @@ function step(t) {
   garageK += ((garage.open || !playing ? 1 : 0) - garageK) * (1 - Math.exp(-6 * raw));
   const REST_Z = -1.2 * (1 - garageK);
   let lx = 0, lz = 0, zoomWant = 1;
-  if (playing && !watching && player.alive && !garage.open) {
+  // 越肩（滑鼠轉向，2026-11-29）：照據點戰觀戰的追尾鏡頭——上半身後方、壓低到 35°、距離 0.55 倍、看著前方 4 格；不做鎖定距離的偏移 / 拉遠
+  const shoulder = turning() && playing && !watching && player.alive && !garage.open;
+  if (shoulder && shK < 0.02) { view.yaw = player.torsoYaw + Math.PI; camYawV = 0; }   // 剛進越肩（出擊、關掉整備）：直接站到機體正後方，不要從朝北甩一大圈（中途會穿過岩壁）
+  shK += ((shoulder ? 1 : 0) - shK) * (1 - Math.exp(-5 * raw));
+  if (playing && !watching && player.alive && !garage.open && !shoulder) {
     const H = sensors.head, R = Math.max(8, H?.lockRange ?? 18), M = 2.5;
     // 偏移方向看「游標在畫面上相對畫面中心」（手把看右搖桿），不看瞄準角度：
     // 瞄準角度又跟玩家在畫面上的位置有關，用它會跟鏡頭偏移互相拉扯、卡在錯的方向
@@ -1733,7 +1737,10 @@ function step(t) {
       distK = Math.max(0.75, Math.min(2, 0.6 + sep / 22));   // 場地比較大：拉得更遠
     }
     lx = lz = 0; restZ = 0;
-  }
+  } else if (shoulder) { fx = player.x - Math.sin(view.yaw) * 4; fz = player.z - Math.cos(view.yaw) * 4; restZ = 0; }   // 鏡頭在 view.yaw 那一邊 → 前方 = 反方向
+  // 越肩鏡頭低：機體正後方 4.5 格內有岩塊（2～5 格高）會擋住機體 → 鏡頭慢慢抬回俯視角，離開就壓回來
+  const occ = shoulder && rayBlock(player.x, player.z, Math.sin(view.yaw), Math.cos(view.yaw), 4.5) < 4.5 ? 1 : 0;
+  occK += (occ - occK) * (1 - Math.exp(-(occ ? 6 : 2) * raw));
   // 擊墜特寫：鏡頭飛到被打爆的那台、拉近
   const kc = (killCam.t > 0 || bossIntro.t > 0) && playing;
   if (kc) { const K = bossIntro.t > 0 ? bossIntro : killCam; fx = K.x; fz = K.z - 0.4; lx = lz = 0; restZ = 0; }
@@ -1748,7 +1755,8 @@ function step(t) {
   G.trauma = Math.max(0, G.trauma - raw * 1.6);
   const sh = G.trauma * G.trauma * 0.7;
   const ox = (Math.random() - 0.5) * sh, oz = (Math.random() - 0.5) * sh;
-  const cd = dist * (watching ? watchK : 1) * (1 - 0.42 * killK);
+  const shk = shK * (1 - killK) * (1 - occK);   // 特寫時、後面被岩塊擋住時暫時回到一般鏡頭
+  const cd = dist * (watching ? watchK : 1 - 0.45 * shk) * (1 - 0.42 * killK);
   // 滑鼠轉向：鏡頭跟著上半身轉（上半身照機體的轉向速度追滑鼠，重的機體鏡頭就轉得慢）
   //   用臨界阻尼的彈簧追（不是直接貼上）：起步慢慢加速、快到的時候慢慢減速停下，不會一下甩到底 → 比較不暈、有重量感
   //   ω 越小越慢越「重」（設定的鏡頭緩衝）；上半身照樣用機體的轉向速度轉，鏡頭在後面追
@@ -1760,7 +1768,7 @@ function step(t) {
   // 特寫（擊墜、頭目登場）和觀戰：暫時回到固定朝北的鏡頭，結束後轉回來
   // 據點戰觀戰的追尾鏡頭：跟著機體轉、角度壓低（35°）
   const chaseCam = watching && MODE.kind === 'conquest' && cqCam.chase && !cqCam.free && !!focusMech();
-  const camYaw = chaseCam ? cqCam.yaw : watching ? 0 : view.yaw + angleDiff(view.yaw, 0) * killK, pitch = chaseCam ? 0.61 : CAM_PITCH;
+  const camYaw = chaseCam ? cqCam.yaw : watching ? 0 : view.yaw + angleDiff(view.yaw, 0) * killK, pitch = chaseCam ? 0.61 : CAM_PITCH + (0.61 - CAM_PITCH) * shk;
   const back = Math.cos(pitch) * cd;   // 鏡頭在正前方的反方向（固定模式 = 南邊）
   camera.position.set(camTarget.x + ox + Math.sin(camYaw) * back, Math.sin(pitch) * cd, camTarget.z + Math.cos(camYaw) * back + oz);
   const mm = $('minimap'), mmKey = mm.classList.contains('hidden') ? 'off' : `${view.yaw}|${mm.offsetWidth}|${innerWidth}`;
