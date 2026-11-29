@@ -132,8 +132,10 @@ export function routeDir(key, now, fx, fz, tx, tz) {
   let F = routes.get(key);
   if (!F) {
     let old = null;
-    if (routes.size >= 24) { let ok = null, ot = Infinity; for (const [k, R] of routes) if (R.used < ot) { ot = R.used; ok = k; } old = routes.get(ok); routes.delete(ok); }   // 滿了丟最久沒用的那份（陣列拿來重用）
-    F = old ?? makeField(t => t === '#' || t === 'v', 160, 'route'); F.t = -99; F.srcC = F.srcR = -99; routes.set(key, F);   // 2026-11-28：方框 80 → 160（目標在 80 格外時算不到路線，機體只好走直線撞牆）   // 2026-11-28：方框 80 → 160（目標在 80 格外時算不到路線，機體只好走直線撞牆）
+    // 滿了丟最久沒用的那份（陣列拿來重用）；used 比現在還晚 = 上一場留下的（遊戲時間歸零了）→ 最先丟
+    //   2026-11-29：原本沒處理這個 → 伺服器開下一場後，舊的 24 份永遠丟不掉，新的一直互相擠掉、幾乎每次都重算整張圖（第二場慢 10 倍、線上卡頓斷線）
+    if (routes.size >= 24) { let ok = null, ot = Infinity; for (const [k, R] of routes) { const u = R.used > now ? -Infinity : R.used; if (u < ot) { ot = u; ok = k; } } old = routes.get(ok); routes.delete(ok); }
+    F = old ?? spare.pop() ?? makeField(t => t === '#' || t === 'v', 160, 'route'); F.t = -99; F.srcC = F.srcR = -99; routes.set(key, F);   // 2026-11-28：方框 80 → 160（目標在 80 格外時算不到路線，機體只好走直線撞牆）
   }
   F.used = now;
   const c = Math.floor(tx + W / 2), r = Math.floor(tz + H / 2);
@@ -143,6 +145,9 @@ export function routeDir(key, now, fx, fz, tx, tz) {
   }
   return F.dirAt(fx, fz);
 }
+// 新的一局：路線場全部作廢（陣列留著重用）
+const spare = [];
+export function clearRoutes() { for (const F of routes.values()) spare.push(F); routes.clear(); }
 // routeDir 算過的那份路線場：(x, z) 走到目標還要走幾格（沒有這份 / 走不到 = Infinity）
 export const routeDist = (key, x, z) => routes.get(key)?.distAt(x, z) ?? Infinity;
 export const flowDist = (x, z) => ground.distAt(x, z);

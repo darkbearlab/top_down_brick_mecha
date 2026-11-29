@@ -258,11 +258,11 @@ function startOnline() {
   $('wBName').textContent = '藍隊（你在這隊）'; $('wRName').textContent = '紅隊';
   startConquestMirror(CQ_ARENA, toast);
   connectOnline(toast);
-  online.onNewMatch = () => {   // 伺服器開了下一場：場地、建築、殘骸重來，連線和座位不變
+  online.onNewMatch = reconn => {   // 伺服器開了下一場（或斷線重連）：場地、建築、殘骸重來，座位不變
     clearEnemies(); clearShots(); clearWrecks(); resetBuildings(); clearDevices();
     startConquestMirror(CQ_ARENA, toast);
     MODE.result = null; MODE.endT = 0; hidePanel();
-    toast('下一場開始');
+    if (!reconn) toast('下一場開始');
   };
   openLobby();
 }

@@ -19,7 +19,9 @@ export class ConquestRoom {
     clearTimeout(this.idleT);
     if (!this.room) this.start();
     server.addEventListener('message', ev => this.onMessage(C, ev.data));
-    server.addEventListener('close', () => this.onClose(C));
+    // 對方關了：這邊也要回關閉，不然對方的連線會一直卡在「關閉中」（2026-11-29 發現：瀏覽器收不到 close、不會重連）
+    server.addEventListener('close', ev => { try { server.close(ev.code === 1005 ? 1000 : ev.code, 'bye'); } catch { /* 已經關了 */ } this.onClose(C); });
+    server.addEventListener('error', () => this.onClose(C));
     return new Response(null, { status: 101, webSocket: client });
   }
   onMessage(C, data) {
@@ -42,6 +44,7 @@ export class ConquestRoom {
     else if (m.t === 'pick') this.send(C, { t: 'picked', ok: this.room.pick(C.cid, String(m.name ?? '')), name: m.name });
   }
   onClose(C) {
+    if (!this.clients.has(C.ws)) return;   // close + error 都會來：只處理一次
     this.clients.delete(C.ws);
     if (C.cid && this.room?.seatOf.has(C.cid)) {
       // 30 秒內同一個 cid 回來 → 座位還在；不然還給 AI

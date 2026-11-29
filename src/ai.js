@@ -19,7 +19,7 @@ import { BAL, ENEMY_PRESETS, SLOTS, WEAPONS, fcsOn } from './parts.js';
 import { burst, explosion, hitSparks, makeLaser, setLaser, shatterSmall, smoke, sparks } from './fx.js';
 import { blastBuildings, buildingTop } from './buildings.js';
 import { sfx } from './audio.js';
-import { flowDir, flyDir, routeDir } from './pathing.js';
+import { clearRoutes, flowDir, flyDir, routeDir } from './pathing.js';
 import { smokeHides } from './tech.js';
 import { UNIT_BOX } from './core.js';
 import { applyStatus, burnLockK } from './status.js';
@@ -855,7 +855,7 @@ function mortarPoint(e, tgt) {
   const a = Math.random() * 6.283, d = err * Math.sqrt(Math.random());
   return { x: bx + Math.cos(a) * d, z: bz + Math.sin(a) * d };
 }
-export function clearMemory() { for (const k in TEAM_MEM) delete TEAM_MEM[k]; }
+export function clearMemory() { for (const k in TEAM_MEM) delete TEAM_MEM[k]; clearRoutes(); }   // 新的一局：隊伍記憶、路線場都清掉
 // ---------- 戰場意識（新數值的王牌，AI_TUNE.ace）----------
 // 每 0.25 秒更新 e.ai.tac：
 //   foes：已知的敵人（看得到 = 實際位置；看不到 = 記憶裡的位置往自己這邊推估：敵人會照路線靠過來，推估 4 格/秒、最多 10 格），

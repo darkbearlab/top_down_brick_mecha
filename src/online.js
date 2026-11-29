@@ -19,7 +19,7 @@ import { COLORS, cqApplyNet, cqTagMirror } from './conquest.js';
 
 const PARTS = ['head', 'torso', 'armL', 'armR', 'legs', 'backL', 'backR'];
 const ANCHOR = { x: 0, z: 0, alive: true, team: 'none' };
-const N = { cid: Math.random().toString(36).slice(2, 12), name: `玩家${10 + Math.floor(Math.random() * 90)}`, seat: null, seats: [], ws: null, byId: new Map(), meId: 0, status: 'off', rtt: 0, lastSnapT: 0, sendT: 0, pingT: 0, pings: new Map(), shotsM: new Map(), toast: null, me: null, onResult: null, room: '' };
+const N = { cid: Math.random().toString(36).slice(2, 12), name: `玩家${10 + Math.floor(Math.random() * 90)}`, seat: null, seats: [], ws: null, byId: new Map(), meId: 0, status: 'off', rtt: 0, lastSnapT: 0, sendT: 0, pingT: 0, pings: new Map(), retry: 0, retryT: 0, shotsM: new Map(), toast: null, me: null, onResult: null, room: '' };
 export const online = N;
 const SHOT_GEO = new THREE.BoxGeometry(0.22, 0.22, 0.22);
 
@@ -30,12 +30,35 @@ export function connectOnline(toast) {
   N.status = 'connecting';
   const base = new URLSearchParams(location.search).get('ws') ?? location.origin.replace(/^http/, 'ws');   // ?ws=ws://127.0.0.1:8787：本機開發時連 wrangler dev 的伺服器
   const ws = N.ws = new WebSocket(`${base}/ws?room=${N.room}`);
-  ws.onopen = () => { N.status = 'open'; send({ t: 'hello', cid: N.cid, name: N.name }); if (N.pendingSit) { send({ t: 'sit', ...N.pendingSit }); N.pendingSit = null; } };
-  ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMessage(m); };
-  ws.onclose = ev => { if (N.ws === ws) { N.status = 'closed'; toast?.(`與伺服器的連線中斷（${ev.code}）`); } };
+  ws.onopen = () => { N.status = 'open'; send({ t: 'hello', cid: N.cid, name: N.name }); if (N.pendingSit) { send({ t: 'sit', ...N.pendingSit }); N.pendingSit = null; } if (N.retry) toast?.('已重新連上'); N.retry = 0; };
+  ws.onmessage = ev => { N.lastRecvT = performance.now(); let m; try { m = JSON.parse(ev.data); } catch { return; } onMessage(m); };
+  // 斷線 → 自動重連（1、2、4、8、10 秒…）；同一個 cid，伺服器 30 秒內會把座位還給你。被別的分頁頂掉（4000）、被踢（4001）就不重連
+  let gone = false;
+  const lost = code => {
+    if (gone || N.ws !== ws) return;   // 已經處理過 / 自己關的（離開、重連）
+    gone = true; clearInterval(dog);
+    N.status = 'closed';
+    if (code === 4000 || code === 4001) { toast?.(code === 4000 ? '這個身分在別的分頁連上了' : `與伺服器的連線中斷（${code}）`); return; }
+    const d = Math.min(10000, 1000 * 2 ** (N.retry++));
+    N.status = 'reconnecting';
+    toast?.(`連線中斷（${code}），${Math.round(d / 1000)} 秒後重新連線…`);
+    N.retryT = setTimeout(() => { if (N.ws === ws) reconnectOnline(null, true); }, d);
+  };
+  ws.onclose = ev => lost(ev.code);
   ws.onerror = () => { N.status = 'error'; };
+  // 看門狗：6 秒什麼都沒收到 → 當作斷線（網路切換後連線常常還「開著」或卡在「關閉中」，不會觸發 close）
+  //   比賽之間伺服器停 15 秒不送狀態，所以這裡自己送 ping、回來的 pong 也算有收到；還沒收過任何東西（剛連、冷啟動）等 15 秒
+  const t0 = performance.now();
+  N.lastSnapT = 0; N.lastRecvT = 0;
+  const dog = setInterval(() => {
+    if (gone || N.ws !== ws) { clearInterval(dog); return; }
+    if (ws.readyState === 1) send({ t: 'ping', id: -1 });
+    const quiet = performance.now() - (N.lastRecvT || t0);
+    if (quiet > (N.lastRecvT ? 6000 : 15000)) { try { ws.close(); } catch { /* */ } lost('逾時'); }
+  }, 2000);
 }
 export function disconnectOnline() {
+  clearTimeout(N.retryT);
   if (N.ws) { const w = N.ws; N.ws = null; try { w.close(1000, 'leave'); } catch { /* 已經斷了 */ } }
   for (const g of N.shotsM.values()) scene.remove(g);
   N.byId.clear(); N.shotsM.clear(); N.meId = 0; N.me = null; N.status = 'off'; N.lastTk = null; N.seat = null; N.seats = [];
@@ -50,7 +73,7 @@ export async function loginOnline(pw) {
   const r = await fetch('/__login', { method: 'POST', body: new URLSearchParams({ pw, ajax: '1' }), credentials: 'same-origin' }).catch(() => null);
   return !!r?.ok;
 }
-export function reconnectOnline(sitAfter = null) { const t = N.toast, cb = N.onNewMatch; disconnectOnline(); cb?.(); N.pendingSit = sitAfter; connectOnline(t); }
+export function reconnectOnline(sitAfter = null, auto = false) { const t = N.toast, cb = N.onNewMatch, r = N.retry; disconnectOnline(); cb?.(auto); N.pendingSit = sitAfter; connectOnline(t); N.retry = auto ? r : 0; }
 // 觀戰時鏡頭跟的：自己沒坐的話，跟一台活著的主力機（藍隊優先）
 export function onlineSpecTarget() {
   for (const e of N.byId.values()) if (e.alive && e.cq?.ace && e.team === 'blue') return e;
