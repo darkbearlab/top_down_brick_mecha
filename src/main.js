@@ -1740,8 +1740,10 @@ function step(t) {
   killK += ((kc ? 1 : 0) - killK) * (1 - Math.exp(-(kc ? 7 : 2.5) * raw));
   const ck = 1 - Math.exp(-(kc ? 8 : watching ? 2.5 : 5) * raw);
   const [wlx, wlz] = s2w(lx, lz + restZ);   // 偏移都是畫面方向，換成世界方向
+  if (!isFinite(fx + wlx + fz + wlz) && !window.__nanLog) window.__nanLog = { fx, fz, wlx, wlz, lx, lz, restZ, px: player.x, pz: player.z, mirror: !!player.mirror, alive: player.alive, ax: aimPoint.x, az: aimPoint.z, watching, playing };   // 診斷用：記下第一次算出無效數字時的狀態
   camTarget.x += (fx + wlx - camTarget.x) * ck;
   camTarget.z += (fz + wlz - camTarget.z) * ck;
+  if (!isFinite(camTarget.x) || !isFinite(camTarget.z)) camTarget.set(isFinite(fx) ? fx : 0, 0, isFinite(fz) ? fz : 0);   // 鏡頭一旦變成 NaN 會永遠黑畫面：重設
   watchK += (distK - watchK) * (1 - Math.exp(-1.5 * raw));
   G.trauma = Math.max(0, G.trauma - raw * 1.6);
   const sh = G.trauma * G.trauma * 0.7;
