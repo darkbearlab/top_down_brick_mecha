@@ -67,18 +67,30 @@ export class ConquestRoom {
     // 上一場坐著的人：新的一場直接坐回原本的座位
     for (const s of seated) { const C = [...this.clients.values()].find(o => o.cid === s.cid); if (C) this.room.sit(s.cid, s.team, s.k, C.name); }
     for (const C of this.clients.values()) { C.known = new Set(); C.full = true; }
-    const FRAME = 1000 / 60, t0 = Date.now();
-    let done = 0;
+    this.t0 = Date.now(); this.done = 0;
+    this.loop(); this.kick();
+  }
+  // 遊戲迴圈（每 16 ms 補跑到該跑的幀數）
+  //   2026-11-29：Cloudflare 每個請求 / 事件只給 30 秒 CPU；迴圈原本一直掛在第一條連線的請求上，跑 3 分鐘左右就用完 → 整個物件被重開（大家 1006 斷線、比賽從 0 開始）
+  //   → 每 10 秒用 alarm（新的事件 = 新的 30 秒）把計時器重新建一次，迴圈永遠跑在新的額度上
+  loop() {
+    if (this.timer) clearInterval(this.timer);
+    const FRAME = 1000 / 60;
     this.timer = setInterval(() => {
-      const due = Math.floor((Date.now() - t0) / FRAME);
+      const due = Math.floor((Date.now() - this.t0) / FRAME);
       let n = 0;
-      while (done < due && n < 4) {
-        const r = this.room.step(); done++; n++;
+      while (this.done < due && n < 4) {
+        const r = this.room.step(); this.done++; n++;
         if (this.room.ticks % 3 === 0) this.broadcast();
         if (r) { this.broadcast(); clearInterval(this.timer); this.timer = null; this.restartT = setTimeout(() => this.start(), 15000); return; }
       }
-      if (due - done > 120) done = due - 4;   // 落後超過 2 秒（物件被暫停過）：跳過，不要一直追
+      if (due - this.done > 120) this.done = due - 4;   // 落後超過 2 秒（物件被暫停過）：跳過，不要一直追
     }, 16);
+  }
+  kick() { this.state.storage.setAlarm(Date.now() + 10000).catch(() => {}); }
+  async alarm() {
+    if (this.room && this.timer) { this.loop(); this.kick(); }   // 比賽進行中：在新的事件裡重建迴圈
+    else if (this.room && this.restartT) this.kick();             // 比賽間的 15 秒：下一場會自己開（start 會再排 alarm）
   }
   stop(drop = false) { if (this.timer) clearInterval(this.timer); this.timer = null; clearTimeout(this.restartT); if (drop) this.room = null; }
   // 同一個 isolate 開了另一場：這場停掉、通知大家
