@@ -698,7 +698,8 @@ export function antiStuck(e, dt) {
 // ---------- 一台（非本地玩家的）機體這一幀：控制器出幀 → 執行器照做（control.js） ----------
 // foe：AI 的目標；post：模式的 postUpdate（據點戰 conquest.js：照路線走去目標、開路…，只給 AI）；stuck：要不要卡點迴避
 export function stepMech(e, dt, foe, post = null, stuck = true) {
-  if (ctrlOf(e) === 'remote') { if (e.fall) { updateFall(e, dt); return; } applyFrame(e, remoteFrame(e, dt), dt); return; }
+  // 遠端：空投落地也要照跑（2026-11-29：線上座位重組後一直停在「降落中」，applyFrame 看到 drop 就不動 → 自己的機體完全卡住）
+  if (ctrlOf(e) === 'remote') { if (e.fall) { updateFall(e, dt); return; } if (e.drop && updateDrop(e, dt, foe)) return; applyFrame(e, remoteFrame(e, dt), dt); return; }
   const f = beginFrame(e);
   updateEnemy(e, dt, foe);
   post?.(e);
