@@ -52,9 +52,23 @@ const SURF_GLSL = `
     return mix(mix(mix(sfH(i), sfH(i + vec3(1, 0, 0)), f.x), mix(sfH(i + vec3(0, 1, 0)), sfH(i + vec3(1, 1, 0)), f.x), f.y),
                mix(mix(sfH(i + vec3(0, 0, 1)), sfH(i + vec3(1, 0, 1)), f.x), mix(sfH(i + vec3(0, 1, 1)), sfH(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
 `;
-export function fogMaterial(mat, U = fogU) {
+// 擋視線的建築鏤空（2026-11-30）：cut = true 的材質（建築），鏡頭 cutA 到機體 cutB 那條線周圍約 1.5 格內的像素
+//   打散丟掉約 3/4（交錯梯度雜訊，越靠近邊緣留越多）→ 看起來半透明、不用排序；影子照舊（影子另外畫，不經過這裡）
+export const cutU = { cutA: { value: new THREE.Vector3() }, cutB: { value: new THREE.Vector3() }, cutOn: { value: 0 } };
+const CUT_GLSL = `
+  #ifdef FOG_CUT
+  if (cutOn > 0.5) {
+    vec3 ab = cutB - cutA; float t = clamp(dot(vSfP - cutA, ab) / dot(ab, ab), 0.0, 1.0);
+    float d = length(vSfP - (cutA + ab * t)), keep = mix(0.25, 1.0, smoothstep(1.1, 1.7, d));
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    if (t < 0.97 && ign > keep) discard;
+  }
+  #endif
+`;
+export function fogMaterial(mat, U = fogU, cut = false) {
+  if (cut) mat.defines = { ...mat.defines, FOG_CUT: '' };
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, U, heightFog, surfU);
+    Object.assign(sh.uniforms, U, heightFog, surfU, cutU);
     sh.vertexShader = 'varying vec2 vFogXZ;\nvarying float vFogY;\nvarying vec3 vSfP, vSfN, vSfOP, vSfON, vSfS;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       vec4 fogP = vec4(transformed, 1.0);
       vec3 sfN = objectNormal, sfS = vec3(1.0);
@@ -66,7 +80,7 @@ export function fogMaterial(mat, U = fogU) {
       vec4 fogW = modelMatrix * fogP;
       vFogXZ = fogW.xz; vFogY = fogW.y;
       vSfP = fogW.xyz; vSfN = mat3(modelMatrix) * sfN; vSfOP = transformed; vSfON = objectNormal; vSfS = sfS;`);
-    sh.fragmentShader = 'uniform float fogOn;\nuniform float fogDim;\nuniform vec3 hfColor;\nuniform float hfDensity;\nuniform float surfOn;\nvarying vec2 vFogXZ;\nvarying float vFogY;\nvarying vec3 vSfP, vSfN, vSfOP, vSfON, vSfS;\n' + FOG_GLSL + SURF_GLSL + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+    sh.fragmentShader = 'uniform vec3 cutA, cutB;\nuniform float cutOn;\nuniform float fogOn;\nuniform float fogDim;\nuniform vec3 hfColor;\nuniform float hfDensity;\nuniform float surfOn;\nvarying vec2 vFogXZ;\nvarying float vFogY;\nvarying vec3 vSfP, vSfN, vSfOP, vSfON, vSfS;\n' + FOG_GLSL + SURF_GLSL + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + CUT_GLSL).replace('#include <color_fragment>', `#include <color_fragment>
       if (surfOn > 0.5) {
         vec3 wp = vSfP, wn = normalize(vSfN);
         // 大尺度雜訊：顏色慢慢變
@@ -95,7 +109,7 @@ export function fogMaterial(mat, U = fogU) {
       float hfK = 1.0 - exp(-max(0.0, -vFogY - 0.15) * hfDensity);
       gl_FragColor.rgb = mix(gl_FragColor.rgb, hfColor * fogV, hfK);`);
   };
-  mat.customProgramCacheKey = () => 'fog';
+  mat.customProgramCacheKey = () => cut ? 'fogcut' : 'fog';
   return mat;
 }
 

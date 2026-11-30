@@ -49,7 +49,7 @@ function useSet(st) { st.dirtyB ??= new Set(); ({ chunks, vox, tiles, burning, p
 // 多層：第 k 層的建築（arena.js 已經切到第 k 層）
 export function buildLayerBuildings(k, layout, group, U) {
   if (k === 0) disposeSets();
-  const st = { chunks: new Map(), vox: [], tiles: new Map(), burning: new Set(), parent: group, mat: HEADLESS ? null : fogMaterial(new THREE.MeshLambertMaterial({ color: 0xffffff }), U) };
+  const st = { chunks: new Map(), vox: [], tiles: new Map(), burning: new Set(), parent: group, mat: HEADLESS ? null : fogMaterial(new THREE.MeshLambertMaterial({ color: 0xffffff }), U, true) };
   sets[k] = st; useSet(st);
   LAYOUT = layout; build();
 }
@@ -165,7 +165,7 @@ function ensureVox(t) {
     }, false);
   }
 }
-const MAT = HEADLESS ? null : fogMaterial(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+const MAT = HEADLESS ? null : fogMaterial(new THREE.MeshLambertMaterial({ color: 0xffffff }), undefined, true);   // true：擋視線時鏤空（fog.js cutU）
 function writeVox(v, s = V) {
   mtx.makeScale(s, s, s).setPosition(v.x, v.y, v.z);
   v.ch.mesh.setMatrixAt(v.i, mtx);

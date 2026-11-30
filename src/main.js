@@ -12,7 +12,7 @@ import { updateTacView } from './tacview.js';
 import { HEAVY, applyHeavy, clearHeavy, packUnits } from './heavy.js';
 import { flowDist, flyDist, updateFlow } from './pathing.js';
 import { addProp, clearProps, nearProp, props, removeProp, setPortal, setPropLayer, spendProp, updateProps } from './props.js';
-import { RADIUS, exploredAt, fogActive, fogOff, initFogLayers, setFogLayer, setHeightFog, updateFog, visibleAt } from './fog.js';
+import { RADIUS, cutU, exploredAt, fogActive, fogOff, initFogLayers, setFogLayer, setHeightFog, updateFog, visibleAt } from './fog.js';
 import { hideMinimap, initMinimap, setMinimapLayer, updateMinimap } from './minimap.js';
 import { renderFrame } from './post.js';
 import { setHaze, updateHaze } from './haze.js';
@@ -1509,7 +1509,8 @@ let lockZoom = 1, lastCd = 30, minimapYaw = '';
 const CAM_SPRING = [10, 6.5, 4.2];
 let camYawV = 0;
 const NO_FADE = new Set();
-const SH_PITCH = 0.61, SH_DIST = 0.55;   // 越肩鏡頭（滑鼠轉向）和據點戰觀戰的追尾鏡頭：仰角 35°、距離 0.55 倍
+const SH_PITCH = 0.61, SH_DIST = 0.55, SH_FOOT = 0.9;   // SH_FOOT：越肩時腳底在畫面的哪裡（1 = 下緣，0.9 ≈ 離下緣 5% 畫面高）
+// 越肩鏡頭（滑鼠轉向）和據點戰觀戰的追尾鏡頭：仰角 35°、距離 0.55 倍
 // 滑鼠轉向模式：遊戲中游標鎖住（點一下畫面才鎖得住，瀏覽器規定要有使用者動作）；離開遊戲畫面就放開
 // 鎖住時按 Esc 瀏覽器會直接放開、不送按鍵給網頁 → 被放開又還在玩 = 當作按了暫停
 let wantLock = false;
@@ -1707,11 +1708,12 @@ function step(t) {
     const off = Math.min(Math.max(need, mouse), room) * gate;
     lx = dx * off; lz = dz * off;
   } else if (shoulder) {
-    // 越肩：畫面上緣看得到的地面要包住整個鎖定距離（+2 格）；不夠就把鏡頭往後拉（距離跟著放大，角度不變）
-    //   鏡頭在看的點（機體前方 4 格）後方 cd、仰角 SH_PITCH；畫面上緣的視線往下 a = 仰角 − 半個視角 → 機體前方看得到 cd·(sin p / tan a − cos p) + 4
-    const R = Math.max(8, sensors.head?.lockRange ?? 18), a = SH_PITCH - camera.fov * Math.PI / 360;
-    const per = a > 0.02 ? Math.sin(SH_PITCH) / Math.tan(a) - Math.cos(SH_PITCH) : 1e9;
-    zoomWant = Math.max(1, (R + 2 - 4) / (camDist * SH_DIST * per));
+    // 越肩：機體腳底差不多在畫面下緣（shAhead），畫面上緣看得到的地面要包住整個鎖定距離（+2 格）；不夠就把鏡頭往後拉（角度不變）
+    //   仰角 p、鏡頭到看的點 cd：畫面上緣的視線往下 a = p − 半視角、下緣（留一點邊）b = p + 半視角 × SH_FOOT
+    //   → 腳底到上緣看得到 cd · sin p · (1 / tan a − 1 / tan b)
+    const R = Math.max(8, sensors.head?.lockRange ?? 18), h = camera.fov * Math.PI / 360, a = SH_PITCH - h, b = SH_PITCH + h * SH_FOOT;
+    const per = a > 0.02 ? Math.sin(SH_PITCH) * (1 / Math.tan(a) - 1 / Math.tan(b)) : 1e9;
+    zoomWant = Math.max(1, (R + 2) / (camDist * SH_DIST * per));
   }
   lockZoom += (zoomWant - lockZoom) * (1 - Math.exp(-2.5 * raw));
   const dist = camDist * (1 - garageK * 0.45) * lockZoom;
@@ -1745,7 +1747,11 @@ function step(t) {
       distK = Math.max(0.75, Math.min(2, 0.6 + sep / 22));   // 場地比較大：拉得更遠
     }
     lx = lz = 0; restZ = 0;
-  } else if (shoulder) { fx = player.x - Math.sin(view.yaw) * 4; fz = player.z - Math.cos(view.yaw) * 4; restZ = 0; }   // 鏡頭在 view.yaw 那一邊 → 前方 = 反方向
+  } else if (shoulder) {
+    // 看的點放在機體前方：鏡頭往下 b 的那條視線（畫面下緣往上一點）剛好落在腳底 → 前方 = cd · (cos p − sin p / tan b)；鏡頭在 view.yaw 那一邊 → 前方 = 反方向
+    const cd = camDist * SH_DIST * lockZoom, b = SH_PITCH + camera.fov * Math.PI / 360 * SH_FOOT, ahead = cd * (Math.cos(SH_PITCH) - Math.sin(SH_PITCH) / Math.tan(b));
+    fx = player.x - Math.sin(view.yaw) * ahead; fz = player.z - Math.cos(view.yaw) * ahead; restZ = 0;
+  }
   // 擊墜特寫：鏡頭飛到被打爆的那台、拉近
   const kc = (killCam.t > 0 || bossIntro.t > 0) && playing;
   if (kc) { const K = bossIntro.t > 0 ? bossIntro : killCam; fx = K.x; fz = K.z - 0.4; lx = lz = 0; restZ = 0; }
@@ -1777,7 +1783,9 @@ function step(t) {
   const back = Math.cos(pitch) * cd;   // 鏡頭在正前方的反方向（固定模式 = 南邊）
   camera.position.set(camTarget.x + ox + Math.sin(camYaw) * back, Math.sin(pitch) * cd, camTarget.z + Math.cos(camYaw) * back + oz);
   // 機體和鏡頭之間擋住視線的岩塊：半透明（主要是越肩鏡頭低的時候；俯視時很高的崖壁也會用到）
-  fadeBlocks(playing && !watching && player.alive && !garage.open ? occluders(player.x, player.z, camera.position) : NO_FADE, raw);
+  const seeMe = playing && !watching && player.alive && !garage.open;
+  fadeBlocks(seeMe ? occluders(player.x, player.z, camera.position) : NO_FADE, raw);
+  cutU.cutOn.value = seeMe ? 1 : 0; cutU.cutA.value.copy(camera.position); cutU.cutB.value.set(player.x, 1.2, player.z);   // 建築：鏡頭到機體那條線周圍鏤空（fog.js）
   const mm = $('minimap'), mmKey = mm.classList.contains('hidden') ? 'off' : `${view.yaw}|${mm.offsetWidth}|${innerWidth}`;
   if (minimapYaw !== mmKey) {   // 小地圖跟著轉（上方 = 鏡頭正前方）；指北針貼在小地圖的框上、指著北邊
     minimapYaw = mmKey;
