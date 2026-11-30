@@ -63,6 +63,7 @@ setWallTest(isBlock, (x, z) => tileAt(tileC(x), tileR(z)) === 'v');   // 碎片�
 // 每層一個 group（地板、岩塊、崖壁、那層的建築）：目前這層 y = 0；下面的層往下沉 SINK、調暗；上面的層不畫
 // 每層的設定（map.layers[k]）：grid、under（地下：顏色暗）、edge（看不穿的岩層：離空地 3 格以上的不蓋，反正看不到）、tall（這些岩塊蓋高一點 = 上一層的崖壁）
 let built = [];
+const FADE_A = 0.2, fades = new Map(), ZERO = HEADLESS ? null : new THREE.Matrix4().makeScale(0, 0, 0), NONE = new Set();   // 擋視線的岩塊（fadeBlocks）
 const mtx = new THREE.Matrix4(), col = new THREE.Color();
 const hash = (c, r) => { let h = (c * 374761393 + r * 668265263) | 0; h = (h ^ (h >> 13)) * 1274126177; return ((h ^ (h >> 16)) >>> 0) / 4294967296; };
 export const layerGroup = k => built[k]?.group;
@@ -70,6 +71,7 @@ export const layerU = k => built[k]?.U;
 export const layerCount = () => built.length;
 export const layerGrid = k => built[k]?.grid;
 function disposeLayers() {
+  clearFades();
   for (const B of built) {
     scene.remove(B.group);
     for (const o of B.own) {
@@ -88,6 +90,7 @@ export function loadLayers(map) {
   setLayer(0);
 }
 export function setLayer(k) {
+  clearFades();
   layerNo = k; grid = built[k].grid;
   // 下面的層：中間每一層都有懸空的地方才看得到（地表沒有洞 → 地下不用畫）
   let see = k;
@@ -204,6 +207,9 @@ function buildLayer(map, L, k) {
     walls.setColorAt(i, col);
   });
   walls.count = blocks.length;
+  // 擋視線用（fadeBlocks）：每格對應的岩塊編號、高度
+  const wallIdx = new Int32Array(W * H).fill(-1), wallH = new Float32Array(blocks.length);
+  blocks.forEach(([c, r], i) => { wallIdx[r * W + c] = i; walls.getMatrixAt(i, mtx); wallH[i] = mtx.elements[5]; });
   walls.castShadow = walls.receiveShadow = true;
   walls.computeBoundingSphere();
   // 崖壁：懸空旁邊的格子底下補一根到最底層的柱子（從上面斜斜看下去是一面牆，不會看到地板薄薄一片）
@@ -227,9 +233,55 @@ function buildLayer(map, L, k) {
     sk.computeBoundingSphere();
   }
   scene.add(group);
-  return { grid: g, group, U, own: mine, hasVoid: g.some(row => row.includes('v')), bottomless: !!L.bottomless };
+  return { grid: g, group, U, own: mine, walls, wallIdx, wallH, hasVoid: g.some(row => row.includes('v')), bottomless: !!L.bottomless };
 }
 loadMap(arenaMap());
+
+// ---------- 擋住視線的岩塊變半透明（2026-11-30）----------
+// 鏡頭壓低（越肩）時，機體和鏡頭之間比視線高的岩塊：從大批的岩塊裡拿掉（縮成 0），換一塊一樣的半透明方塊慢慢淡掉；不擋了再淡回來、放回去
+// 只看目前這層；影子照留（半透明的那塊照樣投影）
+// 從 (px, pz) 機體到鏡頭 cam 之間：視線（看機體的腳和頭兩條）穿過的岩塊編號
+export function occluders(px, pz, cam) {
+  const B = built[layerNo];
+  if (!B?.wallIdx) return NONE;
+  const out = new Set(), dx = cam.x - px, dz = cam.z - pz, L = Math.hypot(dx, dz);
+  if (L < 0.5) return out;
+  const ux = dx / L, uz = dz / L;
+  for (let d = 0.6; d < L; d += 0.3) {
+    const yLo = 0.5 + (cam.y - 0.5) * d / L, yHi = 2.2 + (cam.y - 2.2) * d / L;
+    for (const w of [-0.7, 0, 0.7]) {   // 機體有寬度：左右各偏一點
+      const x = px + ux * d - uz * w, z = pz + uz * d + ux * w, c = tileC(x), r = tileR(z);
+      if (c < 0 || r < 0 || c >= W || r >= H) continue;
+      const i = B.wallIdx[r * W + c];
+      if (i >= 0 && B.wallH[i] > (w ? yHi : yLo)) out.add(i);
+    }
+  }
+  return out;
+}
+export function fadeBlocks(want, dt) {
+  const B = built[layerNo];
+  if (!B?.walls) return;
+  for (const i of want) if (!fades.has(i)) {
+    const m = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ transparent: true, opacity: 1, depthWrite: false }));
+    B.walls.getMatrixAt(i, mtx); mtx.decompose(m.position, m.quaternion, m.scale);
+    B.walls.getColorAt(i, m.material.color);
+    m.castShadow = true;
+    B.group.add(m);
+    B.walls.setMatrixAt(i, ZERO); B.walls.instanceMatrix.needsUpdate = true;
+    fades.set(i, { m, a: 1, orig: mtx.clone() });
+  }
+  for (const [i, F] of fades) {
+    const on = want.has(i);
+    F.a += ((on ? FADE_A : 1) - F.a) * (1 - Math.exp(-(on ? 12 : 6) * dt));
+    F.m.material.opacity = F.a;
+    if (!on && F.a > 0.97) { B.walls.setMatrixAt(i, F.orig); B.walls.instanceMatrix.needsUpdate = true; dropFade(i, F); }
+  }
+}
+function dropFade(i, F) { F.m.parent?.remove(F.m); F.m.material.dispose(); fades.delete(i); }
+function clearFades() {
+  const B = built[layerNo];
+  for (const [i, F] of fades) { if (B?.walls) { B.walls.setMatrixAt(i, F.orig); B.walls.instanceMatrix.needsUpdate = true; } dropFade(i, F); }
+}
 
 // ---------- 碰撞 ----------
 // 圓形 o（x, z, vx, vz）撞方塊：推出來、法向速度反彈 e；回傳撞擊的法向速度（沒撞到 = 0）與法線

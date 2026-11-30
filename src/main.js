@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { sfx, unlockAudio } from './audio.js';
 import { CAM_PITCH, G, addMat, angleDiff, camDist, camTarget, camera, hemi, renderer, scene, sun } from './core.js';
 import { clearPressed, input, padUi, updateInput } from './input.js';
-import { arenaMap, isSolid, layerCount, layerGrid, layerGroup, layerU, loadLayers, loadMap, mapId, randomOpenSpot, spreadPack, rayBlock, setLayer, tileC, tileR } from './arena.js';
+import { arenaMap, fadeBlocks, isSolid, occluders, layerCount, layerGrid, layerGroup, layerU, loadLayers, loadMap, mapId, randomOpenSpot, spreadPack, rayBlock, setLayer, tileC, tileR } from './arena.js';
 import { THEMES, rng } from './mapgen.js';
 import { TERRAINS, genStage, terrainOf } from './stagegen.js';
 import { bigArena, conquestArena } from './blockgen.js';
@@ -1508,6 +1508,8 @@ let lockZoom = 1, lastCd = 30, minimapYaw = '';
 // 滑鼠轉向的鏡頭彈簧（ω，每秒）：0 = 低緩衝（跟得緊）、1 = 中、2 = 高（最慢最重）
 const CAM_SPRING = [10, 6.5, 4.2];
 let camYawV = 0;
+const NO_FADE = new Set();
+const SH_PITCH = 0.61, SH_DIST = 0.55;   // 越肩鏡頭（滑鼠轉向）和據點戰觀戰的追尾鏡頭：仰角 35°、距離 0.55 倍
 // 滑鼠轉向模式：遊戲中游標鎖住（點一下畫面才鎖得住，瀏覽器規定要有使用者動作）；離開遊戲畫面就放開
 // 鎖住時按 Esc 瀏覽器會直接放開、不送按鍵給網頁 → 被放開又還在玩 = 當作按了暫停
 let wantLock = false;
@@ -1545,7 +1547,7 @@ function viewExtents() {
 // ---------- 主迴圈 ----------
 const TICK = location.search.includes('tick');
 const nextFrame = TICK ? cb => setTimeout(() => cb(performance.now()), 16) : requestAnimationFrame;
-let last = performance.now(), lastLocks = 0, garageK = 0, watchK = 1, killK = 0, shK = 0, occK = 0;   // shK：越肩（滑鼠轉向）鏡頭的混合比例；occK：機體正後方有岩塊 → 鏡頭抬回俯視的比例
+let last = performance.now(), lastLocks = 0, garageK = 0, watchK = 1, killK = 0, shK = 0;   // shK：越肩（滑鼠轉向）鏡頭的混合比例
 function frame(t) {
   nextFrame(frame);
   const ms = t - last;
@@ -1704,6 +1706,12 @@ function step(t) {
     const mouse = Math.min(Math.hypot(aimPoint.x - player.x, aimPoint.z - player.z) * 0.3, 5);
     const off = Math.min(Math.max(need, mouse), room) * gate;
     lx = dx * off; lz = dz * off;
+  } else if (shoulder) {
+    // 越肩：畫面上緣看得到的地面要包住整個鎖定距離（+2 格）；不夠就把鏡頭往後拉（距離跟著放大，角度不變）
+    //   鏡頭在看的點（機體前方 4 格）後方 cd、仰角 SH_PITCH；畫面上緣的視線往下 a = 仰角 − 半個視角 → 機體前方看得到 cd·(sin p / tan a − cos p) + 4
+    const R = Math.max(8, sensors.head?.lockRange ?? 18), a = SH_PITCH - camera.fov * Math.PI / 360;
+    const per = a > 0.02 ? Math.sin(SH_PITCH) / Math.tan(a) - Math.cos(SH_PITCH) : 1e9;
+    zoomWant = Math.max(1, (R + 2 - 4) / (camDist * SH_DIST * per));
   }
   lockZoom += (zoomWant - lockZoom) * (1 - Math.exp(-2.5 * raw));
   const dist = camDist * (1 - garageK * 0.45) * lockZoom;
@@ -1738,9 +1746,6 @@ function step(t) {
     }
     lx = lz = 0; restZ = 0;
   } else if (shoulder) { fx = player.x - Math.sin(view.yaw) * 4; fz = player.z - Math.cos(view.yaw) * 4; restZ = 0; }   // 鏡頭在 view.yaw 那一邊 → 前方 = 反方向
-  // 越肩鏡頭低：機體正後方 4.5 格內有岩塊（2～5 格高）會擋住機體 → 鏡頭慢慢抬回俯視角，離開就壓回來
-  const occ = shoulder && rayBlock(player.x, player.z, Math.sin(view.yaw), Math.cos(view.yaw), 4.5) < 4.5 ? 1 : 0;
-  occK += (occ - occK) * (1 - Math.exp(-(occ ? 6 : 2) * raw));
   // 擊墜特寫：鏡頭飛到被打爆的那台、拉近
   const kc = (killCam.t > 0 || bossIntro.t > 0) && playing;
   if (kc) { const K = bossIntro.t > 0 ? bossIntro : killCam; fx = K.x; fz = K.z - 0.4; lx = lz = 0; restZ = 0; }
@@ -1755,8 +1760,8 @@ function step(t) {
   G.trauma = Math.max(0, G.trauma - raw * 1.6);
   const sh = G.trauma * G.trauma * 0.7;
   const ox = (Math.random() - 0.5) * sh, oz = (Math.random() - 0.5) * sh;
-  const shk = shK * (1 - killK) * (1 - occK);   // 特寫時、後面被岩塊擋住時暫時回到一般鏡頭
-  const cd = dist * (watching ? watchK : 1 - 0.45 * shk) * (1 - 0.42 * killK);
+  const shk = shK * (1 - killK);   // 特寫時暫時回到一般鏡頭
+  const cd = dist * (watching ? watchK : 1 - (1 - SH_DIST) * shk) * (1 - 0.42 * killK);
   // 滑鼠轉向：鏡頭跟著上半身轉（上半身照機體的轉向速度追滑鼠，重的機體鏡頭就轉得慢）
   //   用臨界阻尼的彈簧追（不是直接貼上）：起步慢慢加速、快到的時候慢慢減速停下，不會一下甩到底 → 比較不暈、有重量感
   //   ω 越小越慢越「重」（設定的鏡頭緩衝）；上半身照樣用機體的轉向速度轉，鏡頭在後面追
@@ -1768,9 +1773,11 @@ function step(t) {
   // 特寫（擊墜、頭目登場）和觀戰：暫時回到固定朝北的鏡頭，結束後轉回來
   // 據點戰觀戰的追尾鏡頭：跟著機體轉、角度壓低（35°）
   const chaseCam = watching && MODE.kind === 'conquest' && cqCam.chase && !cqCam.free && !!focusMech();
-  const camYaw = chaseCam ? cqCam.yaw : watching ? 0 : view.yaw + angleDiff(view.yaw, 0) * killK, pitch = chaseCam ? 0.61 : CAM_PITCH + (0.61 - CAM_PITCH) * shk;
+  const camYaw = chaseCam ? cqCam.yaw : watching ? 0 : view.yaw + angleDiff(view.yaw, 0) * killK, pitch = chaseCam ? SH_PITCH : CAM_PITCH + (SH_PITCH - CAM_PITCH) * shk;
   const back = Math.cos(pitch) * cd;   // 鏡頭在正前方的反方向（固定模式 = 南邊）
   camera.position.set(camTarget.x + ox + Math.sin(camYaw) * back, Math.sin(pitch) * cd, camTarget.z + Math.cos(camYaw) * back + oz);
+  // 機體和鏡頭之間擋住視線的岩塊：半透明（主要是越肩鏡頭低的時候；俯視時很高的崖壁也會用到）
+  fadeBlocks(playing && !watching && player.alive && !garage.open ? occluders(player.x, player.z, camera.position) : NO_FADE, raw);
   const mm = $('minimap'), mmKey = mm.classList.contains('hidden') ? 'off' : `${view.yaw}|${mm.offsetWidth}|${innerWidth}`;
   if (minimapYaw !== mmKey) {   // 小地圖跟著轉（上方 = 鏡頭正前方）；指北針貼在小地圖的框上、指著北邊
     minimapYaw = mmKey;
