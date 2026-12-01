@@ -31,6 +31,12 @@ node --import ./tools/sim/register.mjs tools/sim/leadrange.mjs --headless --dist
 ```
 玩家的自動鎖定（`src/autolock.js`）打橫向移動、隨機換方向的靶，比較預判 0 / 30 / 60 / 100% 的命中率；預設用遠征的新數值，`--old` = 舊數值
 
+## 王牌機擊毀的鉤子
+```
+node --import ./tools/sim/register.mjs tools/sim/hooktest.mjs --headless
+```
+測 `src/mech.js` 的 `onAceDestroyed`：王牌機（敵我都算）被擊毀時回傳還沒壞的部位。格式和用法寫在 `onAceDestroyed` 上面的說明；改到擊毀流程時跑一次
+
 ## 換電腦的大腦
 `--brainA` / `--brainB`：`src/brains/` 裡的名字或 .js 路徑（沒給 = 遊戲內建 AI）。怎麼寫大腦見 [BRAINS.md](BRAINS.md)。
 

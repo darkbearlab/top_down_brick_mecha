@@ -14,7 +14,7 @@ import { collideBlocks, surfaceAt } from './arena.js';
 import { animMech } from './anim.js';
 import { RAMP, burnAt, burst, chipDebris, explosion, fire, flame, hitSparks, smoke, sparks, spawnGlow, spawnPuff, voxelBurst } from './fx.js';
 import { sfx } from './audio.js';
-import { BAL, EFFECT, WEAPONS, computeSpec } from './parts.js';
+import { BAL, CORES, EFFECT, HEADS, LEGS, WEAPONS, computeSpec } from './parts.js';
 import { buildMechModel } from './model.js';
 import { CHIPS, DEVICES, hasChip } from './tech.js';
 import { isWreck, startDying, startWreck } from './wreck.js';
@@ -673,7 +673,44 @@ export function damagePart(m, name, dmg, dx = 0, dz = 0) {
 function checkHalf(m, dx, dz) {
   if (!m.alive || !halfRule(m) || totalHp(m) > HALF) return;
   if (CL.on) log('kill', { tgt: m.id, half: true, ...srcOf() });
-  destroyMech(m, dx, dz);
+  destroyMech(m, dx, dz, 'half');
+}
+
+// ---------- 王牌機擊毀的鉤子：還有哪些部位沒壞 ----------
+// 用法（敵我的王牌機都會通知）：
+//   const off = onAceDestroyed(info => { for (const p of info.parts) console.log(p.slot, p.id, p.k); });   off() = 不再通知
+//   事後也查得到：機體.destroyed = 同一份 info（還沒被擊毀 = undefined）；任何時候都可以用 survivingParts(機體) 查現在還沒壞的部位
+// info = {
+//   mech, team, isPlayer（本地玩家的機體）、elite（菁英 / 頭目 / 據點戰的大本營：也算王牌機，不要的話用這個濾掉）、name, x, z
+//   cause：'torso' 軀幹打爆（含核心）、'half' 總耐久過半擊毀（BAL.halfKill）、'fall' 掉進坑裡
+//   by：最後打中它的機體（沒有 = null）、total：擊毀當下的總耐久（0～1）
+//   parts：沒被摧毀的部位（見 survivingParts）、lost：壞掉的部位（['torso', 'armL'…]）
+// }
+// 時機：擊毀的瞬間、殘骸演出之前（演出會另外隨機炸飛一兩個還在的部位，那只是畫面，不影響這裡的結果）；每台只通知一次
+// 雜魚、蟲子、誘餌不算；軀幹被打爆時 parts 裡沒有軀幹，過半擊毀時軀幹可能還在
+const aceHooks = new Set();
+export function onAceDestroyed(fn) { aceHooks.add(fn); return () => aceHooks.delete(fn); }
+// 還沒壞的部位：{ slot, id（零件 / 武器 id，空手 = null）、name, hp, max, k（剩幾成）、armor（裝甲種類）、ammo / ammoMax（吃彈藥的武器才有，不然 null）、shield（盾牌剩多少，沒有 = null）}
+//   slot：head / torso / legs / armL / armR / backL / backR（手臂沒裝武器也算一個部位）
+const PART_TABLE = { head: [HEADS, 'head'], torso: [CORES, 'core'], legs: [LEGS, 'legs'] };
+export function survivingParts(m) {
+  const out = [], lo = m.loadout;
+  for (const slot in m.parts) {
+    const p = m.parts[slot];
+    if (p.broken || !(p.hp > 0)) continue;
+    const T = PART_TABLE[slot], id = (T ? lo[T[1]] : lo[slot]) ?? null, def = id ? (T ? T[0] : WEAPONS)[id] : null, g = m.guns?.[slot];
+    const uses = g && Number.isFinite(g.max);
+    out.push({ slot, id, name: def?.name ?? (slot.startsWith('arm') ? '空手' : slot), hp: p.hp, max: p.max, k: p.hp / p.max, armor: p.armor,
+      ammo: uses ? g.ammo : null, ammoMax: uses ? g.max : null, shield: m.shield?.slot === slot && m.shield.hp > 0 ? m.shield.hp : null });
+  }
+  return out;
+}
+export function reportDestroyed(m, cause) {
+  if (!m.ace || m.grunt || m.destroyed) return;
+  const parts = survivingParts(m), ok = new Set(parts.map(p => p.slot));
+  const info = m.destroyed = { mech: m, team: m.team, isPlayer: !!m.isPlayer, elite: !!m.elite, name: m.loadout.name ?? '', x: m.x, z: m.z,
+    cause, by: m.lastHitBy ?? null, total: totalHp(m), parts, lost: Object.keys(m.parts).filter(k => !ok.has(k)) };
+  for (const fn of [...aceHooks]) { try { fn(info); } catch (e) { console.error('onAceDestroyed', e); } }   // 鉤子出錯不能讓擊毀的流程斷掉
 }
 
 const tmpV = new THREE.Vector3();
@@ -733,7 +770,8 @@ function gruntBoom(m, dx, dz) {
   smoke(x, y, z, 6, 1.4, 0x2a2a2e);
   G.hitStop = Math.max(G.hitStop, 0.03);
 }
-function destroyMech(m, dx, dz) {
+function destroyMech(m, dx, dz, cause = 'torso') {
+  reportDestroyed(m, cause);   // 演出會動到部位：先記下來
   const burning = hasStatus(m, 'burn');
   for (const k in m.parts) { const C = m.parts[k].core; if (C) C.mat.color.setHex(0x2a0c04); }   // 核心熄掉
   clearStatus(m);

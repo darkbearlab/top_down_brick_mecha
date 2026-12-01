@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { G, HEADLESS, VOID, addMat, addTrauma, angleDiff, scene } from './core.js';
 import { isBlock, isSolid, randomOpenSpot, rayBlock, rayWalk, tileAt, tileC, tileR } from './arena.js';
 import { headStats } from './sensors.js';
-import { BOOST_DV, BOOST_PUSH, BOOST_TIME, ENEMY_COLORS, activeSlot, boostDirOf, boostKOf, legK, damagePart, facing, hitMech, makeMech, muzzleOf, mechs, removeMech, slotBroken, stagger, wantsLock } from './mech.js';
+import { reportDestroyed, BOOST_DV, BOOST_PUSH, BOOST_TIME, ENEMY_COLORS, activeSlot, boostDirOf, boostKOf, legK, damagePart, facing, hitMech, makeMech, muzzleOf, mechs, removeMech, slotBroken, stagger, wantsLock } from './mech.js';
 import { LOB_G, aimLine, NAPALM_T, SHOT_TUNE, makeGuns, shots } from './weapons.js';
 import { applyFrame, beginFrame, ctrlOf, qBoost, qGuns, qReady, remoteFrame } from './control.js';
 import { BAL, ENEMY_PRESETS, SLOTS, WEAPONS, fcsOn } from './parts.js';
@@ -1111,6 +1111,7 @@ function showTele(e, C) {
 function clearTele(e) { if (e.tele) { scene.remove(e.tele); e.tele.material.dispose(); e.tele = null; } }
 // 摔進空洞：算擊破（掉落物、小隊進度照算），模型往前翻滾掉下去，1.2 秒後收掉
 function startFall(e, dx, dz) {
+  reportDestroyed(e, 'fall');
   e.alive = false;
   e.fall = { t: 0, vx: dx * 10, vz: dz * 10 };
   e.laser.g.visible = false;
