@@ -143,7 +143,16 @@ export function unparkEnemy(e, x, z) {
   e.model.root.position.set(x, DROP_H, z);
 }
 
-function updateDrop(e, dt, player) {
+// 讓一台機體從天上空投下來（拼裝連戰的玩家；落地前不能動、也打不到）
+export function dropIn(m) {
+  const ring = dropRing();
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(m.x, 0.04, m.z);
+  scene.add(ring);
+  m.drop = { t: 0, ring };
+  m.model.root.position.y = DROP_H;
+}
+export function updateDrop(e, dt, player) {
   const D = e.drop;
   D.t += dt;
   const k = Math.min(1, D.t / DROP_TIME), y0 = e.fly ? e.flyH ?? 0 : 0;   // 會飛的降到自己的飛行高度

@@ -20,24 +20,26 @@ import { closeSettings, openSettings, settingsOpen } from './settings.js';
 import { perfBegin, perfEnd } from './perf.js';
 import { hideMech, showCam, showMech, showScene, updateShowroom } from './showroom.js';
 import { openWorkshop, updateWorkshop, workshopOpen, wsCam, wsScene } from './workshop.js';
-import { setPart, slotBroken, HALF, halfRule, totalHp, ENEMY_COLORS, PLAYER_COLORS, activeSlot, collideMechs, driveMech, facing, makeMech, mechs, poseMech, muzzleOf, removeMech, syncWear, toggleReady, tryBoost, wantsLock } from './mech.js';
+import { lifeK, onAceDestroyed, setHalfBase, setPart, slotBroken, HALF, halfRule, ENEMY_COLORS, PLAYER_COLORS, activeSlot, collideMechs, driveMech, facing, makeMech, mechs, poseMech, muzzleOf, removeMech, syncWear, toggleReady, tryBoost, wantsLock } from './mech.js';
 import { ARENA_LAYOUT, buildLayerBuildings, resetBuildings, setBuildingLayer, setLayout, updateBuildings } from './buildings.js';
 import { SLOW_K, clearHusks, clearWrecks, killCam, setHuskLayer, updateWrecks } from './wreck.js';
 import { autoCfg, autoTarget, clearAuto, updateAuto } from './autolock.js';
 import { aimLine, clearShots, makeGuns, updateGuns, updateShots } from './weapons.js';
-import { AI, DIFFS, clearEnemies, enemies, keepEnemies, parkEnemy, removeEnemy, spawnEnemy, stepMech, unparkEnemy, updateEnemy } from './ai.js';
+import { dropIn, updateDrop, AI, DIFFS, clearEnemies, enemies, keepEnemies, parkEnemy, removeEnemy, spawnEnemy, stepMech, unparkEnemy, updateEnemy } from './ai.js';
 import { applyFrame, pushFrame, setCtrl } from './control.js';
 import { connectOnline, disconnectOnline, loginOnline, online, onlineInfo, onlineSpecTarget, onlineStep, reconnectOnline, sendPick, sitOnline, standOnline } from './online.js';
 import { burst, clearCasings, clearRubble, makeLaser, repairFx, setLaser, setRubbleLayer, smoke, updateParticles } from './fx.js';
 import { clearWarp, startWarp, updateWarp } from './warp.js';
 import { CHIPS, DEVICES, hasChip, smokeHides, techName } from './tech.js';
 import { clearDevices, deviceReady, updateDeviceCd, updateDevices, useDevice } from './devices.js';
-import { updateStatus } from './status.js';
+import { clearStatus, updateStatus } from './status.js';
 import { closeReasm, openReasm, reasmActive, renderReasm, updateReasm } from './reasm.js';
 import { ARMORS, DMG_TYPES, ELITES, ENEMY_PRESETS, NEW_ACES, GRUNTS, GRUNTS_LOW, LEGS, SLOTS, SLOT_KEYS, SLOT_NAMES, SQUADS, WEAPONS, gruntOf, loadLoadout, randomGrunt, randomLoadout, canEnter, pickEntry, REINFORCE_ENTRIES } from './parts.js';
 import { clearPickups, pickups, restorePickups, spawnPickup, stashPickups, updatePickups } from './pickups.js';
 import { drawSensors, sensors, setSensorsVisible, updateSensors } from './sensors.js';
 import { closeGarage, garage, openGarage } from './garage.js';
+import * as TR from './theseus.js';
+import { benchOpen, closeBench, openBench, summaryHtml } from './theseusui.js';
 import { forward, s2w, turning, view, w2s } from './camview.js';
 import { updatePadNav } from './padnav.js';
 import { updateLockWarn } from './lockwarn.js';
@@ -68,13 +70,14 @@ function localFrame() {
 }
 const NOBODY = { x: 0, z: 0, vx: 0, vz: 0, alive: false, team: 'none', r: 1 };   // 據點戰：沒有對手時給 AI 的空目標
 function spawnPlayer(x = PLAYER_START.x, z = PLAYER_START.z, yaw = Math.PI, lo = loadout) {
-  if (player) removeMech(player);
+  if (player) { if (player.drop) { scene.remove(player.drop.ring); player.drop = null; } removeMech(player); }
   player = makeMech({ team: 'player', colors: PLAYER_COLORS, loadout: lo, x, z, yaw });
   player.isPlayer = true;   // 玩家機體（據點戰時 team 會改成 'blue'，所以判斷「是不是玩家」一律看這個）
   player.guns = makeGuns(lo);
   player.dmgMul = 1; player.rateMul = 1; player.lockMul = 1;
   player.onDeath = () => {
     if (MODE.name === 'conquest') { conquestDeath(player); toast('機體損毀・選擇下一台機體'); return; }   // 據點戰：戰績、階段，開選機體畫面
+    if (MODE.name === 'theseus') { if (MODE.result !== 'win') { MODE.endT = 3.4; MODE.result = 'lose'; } return; }
     if (MODE.name === 'duel' || MODE.name === 'endless' || MODE.name === 'explore') { MODE.endT = 3.4; MODE.result = 'lose'; }
     else { respawnT = 2.5; toast('機體損毀'); }
   };
@@ -94,6 +97,7 @@ function fxHide(id, now = false) {
 // map：要用的地圖（不給 = 競技場）；換了才重新載入
 const ARENA = arenaMap();
 function resetWorld(map = null) {
+  if (benchOpen()) { closeBench(); garage.open = false; }
   clearEnemies();
   clearConquest(); G.noKillCam = false; $('cqOver').classList.add('hidden');
   $('cqPick').classList.add('hidden'); document.body.classList.remove('cqplay'); cqPickKey = ''; cqOrderKey = '';
@@ -153,6 +157,61 @@ function startDuel(preset, diffKey) {
   showHud();
   toast(`對戰・${P.name}`);
 }
+// ---------- 拼裝連戰（試玩，2026-12-01）：規則 theseus.js、畫面 theseusui.js ----------
+// 兩場之間：garage.open = true → 世界停住、機體搬進展示間（跟整備一樣），右邊是收穫 / 整備 / 選對手的面板
+// 戰鬥用遠征的新數值（heavy.js）和 64×48 的對戰場地；每台王牌一個顏色 → 撿來的零件看得出從誰身上來
+const TH_COLORS = [{ accent: 0xe07a2a, glow: 0xff5040 }, { accent: 0xb02840, glow: 0xff6080 }, { accent: 0x7a48c8, glow: 0xc090ff }, { accent: 0x4a9a3a, glow: 0xa0ff70 }, { accent: 0xd0a828, glow: 0xffe060 }, { accent: 0xc84898, glow: 0xff90d8 }];
+let TH = null;   // { R 這一輪, infos 這場擊毀的王牌, grunts 擊毀幾台雜魚, sweep 打完了、下一幀清掉飛行中的東西 }
+onAceDestroyed(i => { if (TH && MODE.name === 'theseus' && i.team === 'enemy') TH.infos.push(i); });
+function startTheseus() {
+  TH = { R: TR.newRun(), infos: [], grunts: 0, sweep: false };
+  thBench('pick');
+}
+function thBench(phase, got = null) {
+  resetWorld(); applyHeavy();
+  MODE.name = 'theseus';
+  AI.sandbox = false; AI.passive = true;
+  const R = TH.R, show = () => spawnPlayer(0, 0, 0, TR.loadoutOf(R));
+  show();
+  $('menu').classList.add('hidden'); $('duel').classList.add('hidden'); $('watch').classList.add('hidden'); $('hud').classList.add('hidden');
+  setSensorsVisible(false);
+  garage.open = true;
+  if (phase === 'pick') TH.options ??= TR.choices(R);   // 返回整備再回來還是同樣兩組
+  openBench(R, phase, { got, options: TH.options ?? [], onChange: show,
+    onNext: () => { if (!TH.moved) { R.stage++; TH.moved = true; } thBench('pick'); },
+    onBack: () => thBench('prep'),
+    onGo: thFight });
+}
+function thFight(c) {
+  const R = TH.R;
+  TR.choose(R, c);
+  resetWorld(); applyHeavy();   // resetWorld 會關掉面板
+  MODE.name = 'theseus';
+  Object.assign(TH, { infos: [], grunts: 0, sweep: false, options: null, moved: false });
+  AI.sandbox = false; AI.passive = false; AI.diff = DIFFS[c.diff];
+  spawnPlayer(SIDE_A.x, SIDE_A.z, Math.PI / 2, TR.loadoutOf(R));
+  setHalfBase(player); dropIn(player);
+  c.aces.forEach((P, i) => {
+    const e = spawnEnemy(player, P, { x: SIDE_B.x, z: (i - (c.aces.length - 1) / 2) * 8 }, { colors: TH_COLORS[(R.kills + i) % TH_COLORS.length] });
+    setHalfBase(e);
+  });
+  c.grunts.forEach((k, i) => spawnEnemy(player, gruntOf(k), { x: SIDE_B.x - 4, z: (i - (c.grunts.length - 1) / 2) * 5 + 2 }, { grunt: true }));
+  showHud();
+  toast(`第 ${R.stage} 場・${c.aces.map(p => p.name).join(' ＋ ')}`);
+}
+function thEnd() {
+  const R = TH.R, win = MODE.result === 'win', done = win && R.stage >= TR.RULES.stages;
+  if (win) TR.readBack(R, player);
+  const got = win ? TR.harvest(R, TH.infos, TH.grunts) : null;
+  if (win && !done) { thBench('loot', got); return; }
+  if (done) TR.closePool(R);
+  G.paused = true; sfx.click();
+  showPanel(done ? '拼裝連戰・完成' : `拼裝連戰・止步第 ${R.stage} 場`, summaryHtml(R), [
+    { label: '再來一輪', primary: true, run: startTheseus },
+    { label: '回主選單', run: showMenu },
+  ]);
+}
+$('mTheseus').onclick = () => { unlockAudio(); sfx.click(); startTheseus(); };
 // 觀戰的王牌：只用測試前幾名的配裝（parts.js NEW_ACES）
 const watchLoadout = () => NEW_ACES[Math.floor(Math.random() * NEW_ACES.length)];
 // 觀戰「王牌 vs 雜魚包」用的那幾組（2026-11-25 整理，tools/sim/gauntlet.mjs --packs ace 同一份）：
@@ -464,7 +523,7 @@ function updateExploreHud() {
   if (EX.boss) {
     // 總耐久過半擊毀：看軀幹和「離一半還多遠」哪個先到
     const B = EX.boss, t = Math.max(0, B.parts.torso.hp) / B.parts.torso.max;
-    $('bossHp').style.width = 100 * (halfRule(B) ? Math.min(t, Math.max(0, (totalHp(B) - HALF) / (1 - HALF))) : t) + '%';
+    $('bossHp').style.width = 100 * (halfRule(B) ? Math.min(t, Math.max(0, (lifeK(B) - HALF) / (1 - HALF))) : t) + '%';
   }
 }
 const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -1205,6 +1264,10 @@ AI.onEnemyDeath = (e) => {
     return;
   }
   if (MODE.name === 'duel' && !enemies.some(e => e.alive) && !MODE.result) { MODE.endT = 3.4; MODE.result = 'win'; }
+  if (MODE.name === 'theseus' && TH) {
+    if (e.grunt) TH.grunts++;
+    if (!enemies.some(o => o.alive) && !MODE.result) { MODE.endT = 3.4; MODE.result = 'win'; TH.sweep = true; }   // 打完了：清掉還在飛的、地上的火（贏了才被炸死很冤）
+  }
 };
 function showHud() {
   $('menu').classList.add('hidden'); $('duel').classList.add('hidden'); $('watch').classList.add('hidden');
@@ -1239,12 +1302,12 @@ function showPanel(title, html, buttons) {
 }
 function hidePanel() { $('panel').classList.add('hidden'); }
 const panelOpen = () => !$('panel').classList.contains('hidden');
-function restart() { MODE.name === 'online' ? startOnline() : MODE.name === 'conquest' ? startConquestPlay() : MODE.name === 'explore' ? startRun() : MODE.name === 'endless' ? startEndless() : MODE.name === 'duel' ? startDuel(MODE.duel.preset, MODE.duel.diffKey) : MODE.name === 'watch' ? nextWatch() : startSandbox(); }
+function restart() { MODE.name === 'theseus' ? startTheseus() : MODE.name === 'online' ? startOnline() : MODE.name === 'conquest' ? startConquestPlay() : MODE.name === 'explore' ? startRun() : MODE.name === 'endless' ? startEndless() : MODE.name === 'duel' ? startDuel(MODE.duel.preset, MODE.duel.diffKey) : MODE.name === 'watch' ? nextWatch() : startSandbox(); }
 const WATCH_LIMIT = 180;   // 觀戰一場最多幾秒（遊戲時間）
 const nextWatch = () => MODE.kind === 'conquest' ? startConquestMode() : startBrainPack();
 function pause() {
   G.paused = true;
-  showPanel('暫停', MODE.name === 'explore' ? `遠征・地圖 #${EX.map.seed}<br>${runSummary()}` : MODE.name === 'endless' ? `無盡模式・${mmss(EN.t)}・擊破 ${EN.kills}` : MODE.name === 'duel' ? `對戰・${DIFFS[MODE.duel.diffKey].name}` : MODE.name === 'watch' ? `觀戰（王牌 vs 雜魚包）・第 ${MODE.round} 場` : MODE.name === 'conquest' ? '據點戰・你是藍隊 1 號機・Tab 地圖與戰績' : MODE.name === 'online' ? '線上據點戰（伺服器上跑，暫停不會停住比賽）・Tab 地圖與戰績' : '試玩場', [
+  showPanel('暫停', MODE.name === 'theseus' ? `拼裝連戰・第 ${TH.R.stage} 場 / ${TR.RULES.stages}<br>重新開始會從第 1 場重來` : MODE.name === 'explore' ? `遠征・地圖 #${EX.map.seed}<br>${runSummary()}` : MODE.name === 'endless' ? `無盡模式・${mmss(EN.t)}・擊破 ${EN.kills}` : MODE.name === 'duel' ? `對戰・${DIFFS[MODE.duel.diffKey].name}` : MODE.name === 'watch' ? `觀戰（王牌 vs 雜魚包）・第 ${MODE.round} 場` : MODE.name === 'conquest' ? '據點戰・你是藍隊 1 號機・Tab 地圖與戰績' : MODE.name === 'online' ? '線上據點戰（伺服器上跑，暫停不會停住比賽）・Tab 地圖與戰績' : '試玩場', [
     { label: '繼續', primary: true, run: () => { hidePanel(); G.paused = false; } },
     { label: MODE.name === 'watch' ? '下一場' : '重新開始', run: restart },
     ...(MODE.name === 'duel' ? [{ label: '換對手', run: openDuelSetup }] : []),
@@ -1452,7 +1515,7 @@ function paintTotal(el, m) {
   const on = !!m?.alive && halfRule(m);
   el.classList.toggle('hidden', !on);
   if (!on) return;
-  const k = totalHp(m);
+  const k = lifeK(m);   // 拼裝連戰：100% = 出擊時的總耐久
   el.firstElementChild.style.width = `${k * 100}%`;
   el.lastElementChild.textContent = `總耐久 ${Math.ceil(k * 100)}%`;
   el.classList.toggle('low', k < HALF + 0.15);
@@ -1611,10 +1674,10 @@ function step(t) {
   // 重組畫面：世界停住，只畫傳送隧道
   if (reasmActive()) { updateReasm(raw); renderReasm(renderer); updateReticle(false); clearPressed(); return; }
   const playing = MODE.name !== 'menu', watching = MODE.name === 'watch';
-  if (input.garagePressed && !watching && MODE.name !== 'endless' && MODE.name !== 'explore' && MODE.name !== 'conquest' && MODE.name !== 'online') { if (garage.open) leaveGarage(); else if (playing && !panelOpen()) openGarageFrom('play'); }
+  if (input.garagePressed && !watching && MODE.name !== 'endless' && MODE.name !== 'explore' && MODE.name !== 'conquest' && MODE.name !== 'online' && MODE.name !== 'theseus') { if (garage.open) leaveGarage(); else if (playing && !panelOpen()) openGarageFrom('play'); }
   if (input.pausePressed && settingsOpen()) { closeSettings(); input.pausePressed = false; }
   if (input.pausePressed) {
-    if (garage.open) leaveGarage();
+    if (garage.open && !benchOpen()) leaveGarage();
     else if (playing && (!MODE.result || watching)) { if (G.paused) { hidePanel(); G.paused = false; } else pause(); }
   }
   if (playing && MODE.name === 'sandbox' && input.passivePressed) { AI.passive = !AI.passive; toast(AI.passive ? '敵機停火' : '敵機開火'); }
@@ -1663,7 +1726,9 @@ function step(t) {
     if (r && !MODE.result) { MODE.result = r; MODE.endT = 4; toast(r === 'draw' ? '據點戰・平手' : `據點戰・${r === 'blue' ? '藍隊' : '紅隊'}勝利`); }
     if (MODE.endT > 0 && (MODE.endT -= raw) <= 0) showCqResult(MODE.result);
   } else if (dt > 0) {
+    if (TH?.sweep) { TH.sweep = false; clearShots(); clearStatus(player); }
     if (watching) { /* 沒有玩家 */ }
+    else if (player.alive && player.drop) updateDrop(player, dt, { x: player.x, z: player.z, alive: false });   // 空投中（拼裝連戰）
     else if (player.alive) applyFrame(player, localFrame(), dt);   // 本地玩家的控制器：鍵盤 / 手把 → 操作幀 → 執行器（control.js）
     else if (MODE.name === 'sandbox' && (respawnT -= dt) <= 0) { spawnPlayer(); toast('重新出擊'); }
     if (MODE.name === 'endless') updateEndless(dt);
@@ -1707,7 +1772,7 @@ function step(t) {
       toast('時間到');
     }
     // 對戰結束：倒下的動畫播一下再出結果；觀戰：自動下一場
-    if (MODE.endT > 0 && (MODE.endT -= raw) <= 0) watching ? nextWatch() : MODE.name === 'conquest' ? showCqResult(MODE.result) : MODE.name === 'endless' ? showEndlessResult() : MODE.name === 'explore' ? showExploreResult() : showResult(MODE.result === 'win');
+    if (MODE.endT > 0 && (MODE.endT -= raw) <= 0) watching ? nextWatch() : MODE.name === 'conquest' ? showCqResult(MODE.result) : MODE.name === 'endless' ? showEndlessResult() : MODE.name === 'explore' ? showExploreResult() : MODE.name === 'theseus' ? thEnd() : showResult(MODE.result === 'win');
   }
   if (!playing || dt > 0 || garage.open) updateParticles(playing ? dt : raw);
   else if ((warping || hopping) && !G.paused) updateParticles(raw);
@@ -1965,7 +2030,7 @@ addEventListener('pointermove', e => {
 });
 addEventListener('pointerup', () => { cqCam.drag = null; });
 addEventListener('wheel', e => { if (cqOn() && !cqUi(e)) { cqCam.zoom = Math.max(0.5, Math.min(2.6, cqCam.zoom * Math.exp(e.deltaY * 0.0012))); e.preventDefault(); } }, { passive: false });
-window.__dbg = { startOnline, get online() { return onlineInfo(); }, get player() { return player; }, cqCam, startConquestMode, startConquestPlay, cqPickInfo, pushFrame, setCtrl, get cq() { return cqState(); }, enemies, mechs, AI, G, input, sensors, MODE, startDuel, startSandbox, startBrainPack, startEndless, startRun, startStage, callReinforcements, warpOut, startBoss, useLink, switchLayer, props, get EN() { return EN; }, get EX() { return EX; }, showMenu, paused: false };
+window.__dbg = { startTheseus, get TH() { return TH; }, startOnline, get online() { return onlineInfo(); }, get player() { return player; }, cqCam, startConquestMode, startConquestPlay, cqPickInfo, pushFrame, setCtrl, get cq() { return cqState(); }, enemies, mechs, AI, G, input, sensors, MODE, startDuel, startSandbox, startBrainPack, startEndless, startRun, startStage, callReinforcements, warpOut, startBoss, useLink, switchLayer, props, get EN() { return EN; }, get EX() { return EX; }, showMenu, paused: false };
 showMenu();
 camTarget.set(player.x, 0, player.z);
 nextFrame(frame);

@@ -208,6 +208,52 @@ html, body {
 #gStats .line b { color: #7ff0ff; }
 #gStats .note { font-weight: 700; }
 
+/* 拼裝連戰：收穫 / 整備 / 選對手（版面跟整備一樣） */
+#bench { position: fixed; inset: 0; z-index: 9; display: flex; justify-content: flex-end; pointer-events: none; }
+#bench.hidden { display: none; }
+#bench .gbody { grid-template-columns: 168px 1fr 214px; }
+#bSlots, #bItems, #bInfo { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; min-height: 0; }
+#bInfo { gap: 8px; font-size: 12px; }
+#bench button { text-align: left; padding: 6px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); color: #e8ecf2; cursor: pointer; font: inherit; font-size: 12px; }
+#bench button:hover { background: rgba(255,255,255,.12); }
+#bench button.on, #bench button.primary { border-color: #7ff0ff; background: rgba(127,240,255,.14); }
+#bench button:disabled { opacity: .35; cursor: default; }
+#bSlots button { display: flex; flex-direction: column; gap: 2px; flex: none; }
+#bSlots span { font-size: 12px; font-weight: 700; display: flex; justify-content: space-between; }
+#bSlots s { text-decoration: none; background: #7ff0ff; color: #0a1018; border-radius: 8px; padding: 0 6px; font-size: 10px; }
+#bSlots small { opacity: .75; font-size: 11px; }
+#bench em { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; border: 1px solid rgba(255,255,255,.35); }
+#bench .hp { display: block; height: 5px; background: rgba(255,255,255,.1); border-radius: 3px; overflow: hidden; }
+#bench .hp u { display: block; height: 100%; background: #4ac070; }
+#bench .hp.low u { background: #e08030; }
+#bench .hp.dead { background: #702020; }
+#bench h4 { margin: 8px 0 2px; font-size: 12px; opacity: .7; font-weight: 700; }
+.bcard { border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 9px 11px; background: rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 6px; flex: none; }
+.bcard.dead { border-color: #8a3030; }
+.bcard .bt { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.bcard .bt b { font-size: 14px; }
+.bcard .bt span { font-size: 11px; opacity: .85; }
+.bcard small { font-size: 12px; line-height: 1.7; opacity: .9; }
+.bcard q { quotes: none; opacity: .6; }
+.bcard .bb { display: flex; gap: 6px; flex-wrap: wrap; }
+.bcard .bb:empty { display: none; }
+#bench .up { color: #6ae08a; } #bench .down { color: #ff8a60; } #bench .bad { color: #ff6050; }
+#bench .bnote { font-size: 12px; opacity: .6; margin: 6px 2px; }
+#bInfo .stat { display: grid; grid-template-columns: 1fr auto; gap: 3px; }
+#bInfo .stat i { grid-column: 1 / -1; height: 6px; background: rgba(255,255,255,.1); border-radius: 3px; overflow: hidden; }
+#bInfo .stat u { display: block; height: 100%; background: #7ff0ff; }
+#bInfo .warn { color: #ff8a50; } #bInfo u.warn { background: #ff7a40; }
+#bInfo .dim { opacity: .6; } #bInfo .line b { color: #7ff0ff; }
+.bscrap { font-size: 15px; } .bscrap b { font-size: 22px; color: #ffd060; } .bscrap span { display: block; font-size: 12px; opacity: .75; }
+.bstock { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.bgo { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 8px; }
+#bench .bgo button { padding: 10px 12px; font-size: 13px; font-weight: 700; text-align: center; }
+.bsteps u { text-decoration: none; opacity: .5; } .bsteps u.on { opacity: 1; color: #7ff0ff; font-weight: 800; }
+.ship { color: #ffd060; font-weight: 700; line-height: 1.6; }
+.btable { border-collapse: collapse; width: 100%; font-size: 13px; } .btable td { padding: 4px 8px; border-top: 1px solid rgba(255,255,255,.1); text-align: left; }
+.btable em { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+@media (max-width: 900px) { #bench .gpanel { width: 100%; padding: 12px; background: rgba(8,10,14,.9); } #bench .gbody { grid-template-columns: 130px 1fr 170px; gap: 8px; } }
+
 /* 觀戰 */
 #watch { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
 #watch.hidden { display: none; }

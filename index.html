@@ -68,6 +68,7 @@
     <div id="mMain">
       <button class="btn primary" id="mDuel">對戰<small>一對一・選對手和難度</small></button>
       <button class="btn" id="mExplore">遠征<small>從機槍和飛彈出發：撿武器、花零件開補給箱、清掉小隊後啟動傳送門打頭目，一關比一關難・可以直接選關</small></button>
+      <button class="btn" id="mTheseus">拼裝連戰（試玩）<small>連打五場小戰鬥：拿走敵方王牌沒壞的零件換到自己身上，沒拿的拆成廢料修理、補彈藥・總耐久被打掉一半就會擊毀</small></button>
       <button class="btn primary hidden" id="mLogin">輸入密碼<small>坐上線上座位、玩其他模式要密碼；觀戰不用</small></button>
       <button class="btn primary" id="mOnline">據點戰・線上<small>同樣的 3 對 3，但遊戲在伺服器上跑（之後多人連線用的版本）・你是藍隊 1 號機</small></button>
       <button class="btn" id="mConquest">據點戰<small>3 對 3・你是藍隊 1 號機，跟兩台 AI 隊友搶蟲巢；照隊伍指揮的指令行動・被擊墜後重選機體・Tab 地圖</small></button>
@@ -101,6 +102,13 @@
   <div class="gpanel">
     <div class="ghead"><b>整備</b><span>改了馬上套用到機體・外框顏色 = 裝甲種類</span><button id="gClose">出擊（G）</button></div>
     <div class="gbody"><div id="gCats"></div><div id="gOpts"></div><div id="gStats"></div></div>
+  </div>
+</div>
+
+<div id="bench" class="hidden">
+  <div class="gpanel">
+    <div class="ghead"></div>
+    <div class="gbody"><div id="bSlots"></div><div id="bItems"></div><div id="bInfo"></div></div>
   </div>
 </div>
 

@@ -5,7 +5,7 @@
 // 取消：那個選單裡有「返回 / 取消 / 先不要 / 繼續 / 完成」之類的按鈕就按它，不然當作按了 Esc
 import { input, padUi } from './input.js';
 
-const LAYERS = ['settings', 'panel', 'reasm', 'garage', 'duel', 'menu'];
+const LAYERS = ['settings', 'panel', 'reasm', 'bench', 'garage', 'duel', 'menu'];
 const FOCUSABLE = 'button, .card, select';
 const BACK = /返回|取消|先不要|繼續|完成|關閉/;
 let focus = null;

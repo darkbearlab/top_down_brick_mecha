@@ -108,7 +108,11 @@ export function toWorld(m, [lx, ly, lz]) {
 // 總耐久：所有部位的耐久加起來剩幾成（halfKill：剩一半就擊毀）
 export const HALF = 0.5;
 export function totalHp(m) { let a = 0, b = 0; for (const k in m.parts) { a += Math.max(0, m.parts[k].hp); b += m.parts[k].max; } return b ? a / b : 0; }
-export const halfRule = m => BAL.halfKill && !m.grunt && !m.bug && !m.swarm && !m.noRepair && !m.mirror;   // noRepair = 據點戰的大本營；mirror = 線上的鏡像（生死聽伺服器的）
+// 拼裝連戰（theseus.js）：m.halfBase = 出擊時的總耐久 → 這台固定用過半擊毀，而且「一半」照出擊時算（帶傷出擊也公平、拆掉壞零件也不會比較耐打）
+//   沒設 = 設定「總耐久過半擊毀」開著才有，照滿耐久算
+export const setHalfBase = m => { m.halfBase = Object.values(m.parts).reduce((a, p) => a + Math.max(0, p.hp), 0); };
+export const lifeK = m => m.halfBase ? Object.values(m.parts).reduce((a, p) => a + Math.max(0, p.hp), 0) / m.halfBase : totalHp(m);
+export const halfRule = m => (BAL.halfKill || m.halfBase > 0) && !m.grunt && !m.bug && !m.swarm && !m.noRepair && !m.mirror;   // noRepair = 據點戰的大本營；mirror = 線上的鏡像（生死聽伺服器的）
 // 這個部位現在打不到 / 用不了：沒有、壞了，或是手上的武器但那隻手臂沒了
 export const partGone = (m, k) => !m.parts[k] || m.parts[k].broken || k.startsWith('wpn') && !!m.parts['arm' + k[3]]?.broken;
 // 這個掛點的武器不能用：手臂（背部）壞了，或手上的武器自己壞了
@@ -698,7 +702,7 @@ export function damagePart(m, name, dmg, dx = 0, dz = 0) {
 }
 // 總耐久過半擊毀（BAL.halfKill）：所有部位加起來只剩一半 → 整台擊毀（演出跟軀幹被打爆一樣）
 function checkHalf(m, dx, dz) {
-  if (!m.alive || !halfRule(m) || totalHp(m) > HALF) return;
+  if (!m.alive || !halfRule(m) || lifeK(m) > HALF) return;
   if (CL.on) log('kill', { tgt: m.id, half: true, ...srcOf() });
   destroyMech(m, dx, dz, 'half');
 }

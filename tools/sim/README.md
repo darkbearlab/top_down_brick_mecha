@@ -37,6 +37,19 @@ node --import ./tools/sim/register.mjs tools/sim/hooktest.mjs --headless
 ```
 測 `src/mech.js` 的 `onAceDestroyed`：王牌機（敵我都算）被擊毀時回傳還沒壞的部位。格式和用法寫在 `onAceDestroyed` 上面的說明；改到擊毀流程時跑一次
 
+## 手臂 / 武器 / 軀幹分開的測試
+```
+node --import ./tools/sim/register.mjs tools/sim/parttest.mjs [--headless]
+```
+不加 `--headless` 會連模型和動畫一起測（動畫的錯誤只有這樣測得到）。改到部位、武器、盾牌、動畫時兩種都跑一次
+
+## 拼裝連戰
+```
+node --import ./tools/sim/register.mjs tools/sim/theseus.mjs --headless --test        # 規則測試
+node --import ./tools/sim/register.mjs tools/sim/theseus.mjs --headless --runs 120    # 電腦自動打整輪
+```
+用真的規則（`src/theseus.js`）和真的戰鬥，看每一場的勝率、整備前後的耐久、廢料、換了幾個零件、原裝剩幾個；`--keep` / `--junk` / `--revive` / `--grunt` 可以試不同的廢料數值。電腦不會為了零件改變打法，也沒有自動鎖定，只能當參考
+
 ## 換電腦的大腦
 `--brainA` / `--brainB`：`src/brains/` 裡的名字或 .js 路徑（沒給 = 遊戲內建 AI）。怎麼寫大腦見 [BRAINS.md](BRAINS.md)。
 

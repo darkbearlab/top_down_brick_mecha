@@ -63,7 +63,7 @@ export const ARMS = {
 //   armor[部位]：這個部位的裝甲；沒寫 → 用那一組的（手臂和手上的武器 = arms、背部 = torso）
 //   skin[部位] = { accent, glow }：這個部位的顏色（撿來的零件保留原本那台的顏色）；沒寫 → 整台的顏色
 //   cond[部位]：耐久剩幾成（0～1，0 = 壞掉）；沒寫 → 全滿（軀幹至少留 1 點）
-//   ammo[掛點]：剩幾發（掛點 = armL / armR / backL / backR）；沒寫 → 全滿
+//   ammo[掛點]：彈藥剩幾成（0～1；掛點 = armL / armR / backL / backR）；沒寫 → 全滿
 export const ARMOR_GROUP = { head: 'head', torso: 'torso', legs: 'legs', armL: 'arms', armR: 'arms', wpnL: 'arms', wpnR: 'arms', backL: 'torso', backR: 'torso' };
 export const armorOf = (lo, slot) => lo.armor[slot] ?? lo.armor[ARMOR_GROUP[slot]];
 export const skinOf = (lo, slot, team) => lo.skin?.[slot] ?? team;
@@ -73,6 +73,7 @@ export const skinOf = (lo, slot, team) => lo.skin?.[slot] ?? team;
 export const wpnPart = slot => slot?.startsWith('arm') ? 'wpn' + slot[3] : slot;
 export const gunSlot = part => part?.startsWith('wpn') ? 'arm' + part[3] : part;
 export const wpnHp = id => Math.round((WEAPONS[id].hp ?? WEAPONS[id].weight * 6 + 25) * HP_MUL);
+export const backHp = id => 70 * HP_MUL * (WEAPONS[id]?.kind === 'module' ? 0.7 : 1);
 export const limbOf = (lo, side) => ARMS[lo['limb' + side]] ? lo['limb' + side] : ARMS[lo.core] ? lo.core : 'std';
 // 腳：hipY = 髖部高度（上半身架在這）
 export const LEGS = {
@@ -613,7 +614,7 @@ export function computeSpec(lo, noMass = false) {   // noMass：雜魚不吃重�
     turn: core.turn * (armOver ? 0.7 : 1) * [lo.armL, lo.armR].reduce((k, id) => k * (id ? WEAPONS[id].turnMul ?? 1 : 1), 1) * tk, spreadMul: armOver ? 1.6 : 1,
     regen: backOver ? 0.6 : 1, boost: legs.boost * (loadK > 1 ? 0.8 : 1) * ik,
     // 整體耐久 ×HP_MUL（節奏放慢、多打幾輪）；背部武器的掛架也有自己的耐久
-    hp: { head: head.hp * HP_MUL, torso: core.hp * HP_MUL, armL: Math.round(limbL.hp * HP_MUL), armR: Math.round(limbR.hp * HP_MUL), wpnL: lo.armL ? wpnHp(lo.armL) : 0, wpnR: lo.armR ? wpnHp(lo.armR) : 0, backL: 70 * HP_MUL * (WEAPONS[lo.backL]?.kind === 'module' ? 0.7 : 1), backR: 70 * HP_MUL * (WEAPONS[lo.backR]?.kind === 'module' ? 0.7 : 1), legs: legs.hp * HP_MUL },
+    hp: { head: head.hp * HP_MUL, torso: core.hp * HP_MUL, armL: Math.round(limbL.hp * HP_MUL), armR: Math.round(limbR.hp * HP_MUL), wpnL: lo.armL ? wpnHp(lo.armL) : 0, wpnR: lo.armR ? wpnHp(lo.armR) : 0, backL: backHp(lo.backL), backR: backHp(lo.backR), legs: legs.hp * HP_MUL },
   };
 }
 
