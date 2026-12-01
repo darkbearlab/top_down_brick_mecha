@@ -23,6 +23,7 @@ import { openWorkshop, updateWorkshop, workshopOpen, wsCam, wsScene } from './wo
 import { HALF, halfRule, totalHp, ENEMY_COLORS, PLAYER_COLORS, activeSlot, collideMechs, driveMech, facing, makeMech, mechs, poseMech, muzzleOf, removeMech, syncWear, toggleReady, tryBoost, wantsLock } from './mech.js';
 import { ARENA_LAYOUT, buildLayerBuildings, resetBuildings, setBuildingLayer, setLayout, updateBuildings } from './buildings.js';
 import { SLOW_K, clearHusks, clearWrecks, killCam, setHuskLayer, updateWrecks } from './wreck.js';
+import { autoCfg, autoTarget, clearAuto, updateAuto } from './autolock.js';
 import { aimLine, clearShots, makeGuns, updateGuns, updateShots } from './weapons.js';
 import { AI, DIFFS, clearEnemies, enemies, keepEnemies, parkEnemy, removeEnemy, spawnEnemy, stepMech, unparkEnemy, updateEnemy } from './ai.js';
 import { applyFrame, pushFrame, setCtrl } from './control.js';
@@ -1284,7 +1285,8 @@ const HELP = `<div class="help">
 手把：左搖桿移動、右搖桿瞄準、LB / RB 左右開火、RT 衝刺、X / Y 切換左右的手臂 / 背部武器、A 互動 / 確認、B 取消、LT 或按下右搖桿 主動裝置、Back 整備、Start 暫停（設定裡可以換成任天堂配置：A 在右、B 在下）<br>
 <b>移動</b>有慣性：放開方向鍵會滑一段。冰面很滑、泥地很慢。衝刺吃能量，不受摩擦限制<br>
 <b>屬性</b>動能剋鏡面、化學剋複合、能量剋陶瓷；反過來會被擋下（藍白色火花）<br>
-<b>部位</b>打到哪看子彈從哪個方向來：正面是軀幹裝甲、側面是手臂、背面是弱點和背部武器<br>
+<b>自動鎖定</b>（試玩，設定裡可以關）上半身自動轉向敵人，所有武器都打它：滑鼠轉向鎖最靠近畫面中間的、固定鏡頭鎖最靠近游標的（手把看右搖桿方向）。按住 C（手把：按下左搖桿）暫時解除，自己瞄<br>
+<b>部位</b>打中模型的哪裡就是哪裡，想打不同部位就換武器：狙擊、光束打正對的部位，霰彈灑很開，垂直飛彈打頭和背部，火焰、燒夷彈打腳。軀幹正面最硬、背面是弱點<br>
 <b>鎖定</b>敵機永遠看得到。地上淡淡的扇形是頭的鎖定範圍，架起飛彈後扇形裡（或準星附近）的敵機會慢慢鎖上；頭被打掉還能鎖，只是範圍變小</div>`;
 
 // ---------- 主選單與對戰設定 ----------
@@ -1376,37 +1378,56 @@ $('gClose').addEventListener('click', () => { sfx.click(); leaveGarage(); });
 // ---------- 瞄準 ----------
 const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2(), tmpV = new THREE.Vector3();
 const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.4);
-let aimYaw = Math.PI, aimPoint = { x: 0, z: 0 };
-const LOOK_SENS = 0.0032, LOOK_LEAD = 1.1;   // 滑鼠轉向：每像素轉幾弧度（× 設定的靈敏度）、瞄準最多領先上半身幾弧度
-function updateAim(raw) {
-  // 滑鼠轉向：左右 = 轉鏡頭（上半身跟著轉到鏡頭正前方）、上下 = 瞄準點遠近；手把右搖桿左右轉
-  // 滑鼠動的是「想轉到的方向」（aimYaw），上半身照機體的轉向速度追過去、鏡頭跟著上半身；最多領先上半身 LOOK_LEAD（再甩也不會更前面）
+// look = 玩家自己指的（滑鼠 / 搖桿：鏡頭看它）；aim = 機體真正瞄的（上半身轉向它）。沒有自動鎖定時兩個一樣
+let aimYaw = Math.PI, aimPoint = { x: 0, z: 0 }, lookYaw = Math.PI, lookPoint = { x: 0, z: 0 };
+// 自動鎖定開著（線上模式不用）：滑鼠轉向的鏡頭直接跟著滑鼠，不跟上半身（不然會黏在鎖住的敵人身上，換不了目標）
+const autoOn = () => autoCfg.on && MODE.name !== 'online';
+// 離「中間」多遠：滑鼠轉向 = 畫面中間（上下只算一半，正前方遠一點的也選得到）、固定 = 游標、固定 + 手把 = 右搖桿的方向；畫面外的不鎖
+function autoScore(e) {
+  if (!turning() && input.source === 'pad') return Math.abs(angleDiff(lookYaw, Math.atan2(e.x - player.x, e.z - player.z))) + Math.hypot(e.x - player.x, e.z - player.z) * 0.01;
+  tmpV.set(e.x, 1.2 * (e.k ?? 1) + (e.flyH ?? 0), e.z).project(camera);
+  if (tmpV.z > 1 || Math.abs(tmpV.x) > 1.05 || Math.abs(tmpV.y) > 1.05) return null;
+  if (turning()) return Math.hypot(tmpV.x * camera.aspect, tmpV.y * 0.5);
+  return Math.hypot((tmpV.x + 1) / 2 * innerWidth - input.mouse.x, (1 - tmpV.y) / 2 * innerHeight - input.mouse.y) / innerHeight * 2;
+}
+function updateAim(raw, dt) {
+  updateLook(raw);
+  aimYaw = lookYaw; aimPoint = lookPoint;
+  const T = autoOn() && player.alive && !input.freeAim ? updateAuto(player, enemies, autoScore, dt, { L: input.fireL, R: input.fireR }) : clearAuto(player);
+  if (T) { aimYaw = T.yaw; aimPoint = { x: T.x, z: T.z }; }
   if (turning()) {
-    if (input.source === 'pad') { if (input.padAim.active) aimYaw -= input.padAim.x * 2.6 * raw; }
-    else if (input.locked) {
-      aimYaw -= input.look.dx * LOOK_SENS * view.sens;
-      view.aimDist = Math.max(3, Math.min(26, view.aimDist - input.look.dy * 0.035 * view.sens));
-    }
-    const lead = angleDiff(player.torsoYaw, aimYaw);
-    if (Math.abs(lead) > LOOK_LEAD) aimYaw = player.torsoYaw + Math.sign(lead) * LOOK_LEAD;
-    const fx = Math.sin(aimYaw), fz = Math.cos(aimYaw);
-    aimPoint = { x: player.x + fx * view.aimDist, z: player.z + fz * view.aimDist };
     // 準星（游標旁的彈藥）畫在瞄準點上
     tmpV.set(aimPoint.x, 1.4, aimPoint.z).project(camera);
     input.mouse.x = (tmpV.x + 1) / 2 * innerWidth; input.mouse.y = (1 - tmpV.y) / 2 * innerHeight;
+  }
+}
+const LOOK_SENS = 0.0032, LOOK_LEAD = 1.1;   // 滑鼠轉向：每像素轉幾弧度（× 設定的靈敏度）、瞄準最多領先上半身幾弧度
+function updateLook(raw) {
+  // 滑鼠轉向：左右 = 轉鏡頭（上半身跟著轉到鏡頭正前方）、上下 = 瞄準點遠近；手把右搖桿左右轉
+  // 滑鼠動的是「想轉到的方向」（lookYaw），上半身照機體的轉向速度追過去、鏡頭跟著上半身；最多領先上半身 LOOK_LEAD（再甩也不會更前面）
+  if (turning()) {
+    if (input.source === 'pad') { if (input.padAim.active) lookYaw -= input.padAim.x * 2.6 * raw; }
+    else if (input.locked) {
+      lookYaw -= input.look.dx * LOOK_SENS * view.sens;
+      view.aimDist = Math.max(3, Math.min(26, view.aimDist - input.look.dy * 0.035 * view.sens));
+    }
+    const from = autoOn() ? view.yaw - Math.PI : player.torsoYaw, lead = angleDiff(from, lookYaw);   // 自動鎖定時領先的是鏡頭
+    if (Math.abs(lead) > LOOK_LEAD) lookYaw = from + Math.sign(lead) * LOOK_LEAD;
+    const fx = Math.sin(lookYaw), fz = Math.cos(lookYaw);
+    lookPoint = { x: player.x + fx * view.aimDist, z: player.z + fz * view.aimDist };
     return;
   }
   if (input.source === 'pad') {
-    if (input.padAim.active) { const [ax, az] = s2w(input.padAim.x, input.padAim.y); aimYaw = Math.atan2(ax, az); }
-    aimPoint = { x: player.x + Math.sin(aimYaw) * 8, z: player.z + Math.cos(aimYaw) * 8 };
+    if (input.padAim.active) { const [ax, az] = s2w(input.padAim.x, input.padAim.y); lookYaw = Math.atan2(ax, az); }
+    lookPoint = { x: player.x + Math.sin(lookYaw) * 8, z: player.z + Math.cos(lookYaw) * 8 };
     return;
   }
   if (!input.mouse.seen) return;
   ndc.set(input.mouse.x / innerWidth * 2 - 1, -(input.mouse.y / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   if (!raycaster.ray.intersectPlane(aimPlane, tmpV)) return;
-  aimPoint = { x: tmpV.x, z: tmpV.z };
-  if (Math.hypot(tmpV.x - player.x, tmpV.z - player.z) > 0.3) aimYaw = Math.atan2(tmpV.x - player.x, tmpV.z - player.z);
+  lookPoint = { x: tmpV.x, z: tmpV.z };
+  if (Math.hypot(tmpV.x - player.x, tmpV.z - player.z) > 0.3) lookYaw = Math.atan2(tmpV.x - player.x, tmpV.z - player.z);
 }
 
 // ---------- HUD ----------
@@ -1615,7 +1636,9 @@ function step(t) {
 
   if (!turning()) view.yaw = 0;
   updatePointerLock(playing && !watching && !garage.open && !G.paused && !panelOpen() && !settingsOpen() && player.alive && !MODE.result && input.source === 'mouse');
-  if (playing && !watching && !garage.open) updateAim(raw);
+  if (playing && !watching && !garage.open) updateAim(raw, dt);
+  else if (autoTarget()) clearAuto(player);
+  $('lockDot').classList.toggle('hidden', !(turning() && autoOn() && playing && !watching && player.alive && !garage.open && !G.paused && !input.freeAim));   // 滑鼠轉向：畫面中間的小點（鎖最靠近它的）
   if (MODE.name === 'online' && !$('lobby').classList.contains('hidden')) renderLobby();
   if (dt > 0 && MODE.name === 'online') {
     // 線上據點戰（src/online.js）：規則在伺服器跑；這裡送操作、預測自己的移動、對上其他機體、畫子彈 / 殘骸 / 建築
@@ -1689,7 +1712,7 @@ function step(t) {
     if (playing && !watching && player.alive && !garage.open && !warping && !hopping && g && !player.parts[slot]?.broken && g.def.kind !== 'saber' && g.def.kind !== 'shield') {
       // 子彈、光束照模型判定時會往目標收攏（weapons.js aimLine）：瞄準線跟著一樣斜（散布不畫）
       const mz = muzzleOf(player, slot), kind = g.def.kind, f = facing(player);
-      const L = kind === 'bullet' || kind === 'beam' || kind === 'pulse' ? aimLine(player, mz, kind === 'pulse' ? null : aimPoint, g.def.hit) : { dx: f.x, dz: f.z, sl: 0 };
+      const L = kind === 'bullet' || kind === 'beam' || kind === 'pulse' ? aimLine(player, mz, kind === 'pulse' ? null : aimPoint, g.def.hit, g.def) : { dx: f.x, dz: f.z, sl: 0 };
       const len = L.sl < 0 ? Math.min(22, (0.05 - mz.y) / L.sl) : 22;
       setLaser(guides[side], mz.x, mz.z, L.dx, L.dz, rayBlock(mz.x, mz.z, L.dx, L.dz, len), mz.y, 0.3, 0.03, L.sl);
     } else guides[side].g.visible = false;
@@ -1703,7 +1726,7 @@ function step(t) {
   let lx = 0, lz = 0, zoomWant = 1;
   // 越肩（滑鼠轉向，2026-11-29）：照據點戰觀戰的追尾鏡頭——上半身後方、壓低到 35°、距離 0.55 倍、看著前方 4 格；不做鎖定距離的偏移 / 拉遠
   const shoulder = turning() && playing && !watching && player.alive && !garage.open;
-  if (shoulder && shK < 0.02) { view.yaw = player.torsoYaw + Math.PI; camYawV = 0; }   // 剛進越肩（出擊、關掉整備）：直接站到機體正後方，不要從朝北甩一大圈（中途會穿過岩壁）
+  if (shoulder && shK < 0.02) { lookYaw = player.torsoYaw; view.yaw = lookYaw + Math.PI; camYawV = 0; }   // 剛進越肩（出擊、關掉整備）：直接站到機體正後方，不要從朝北甩一大圈（中途會穿過岩壁）
   shK += ((shoulder ? 1 : 0) - shK) * (1 - Math.exp(-5 * raw));
   if (playing && !watching && player.alive && !garage.open && !shoulder) {
     const H = sensors.head, R = Math.max(8, H?.lockRange ?? 18), M = 2.5;
@@ -1723,7 +1746,7 @@ function step(t) {
     zoomWant = Math.max(1, (R + 2 * M) / (reach(dx, dz, camDist) + reach(-dx, -dz, camDist)));
     const s0 = camDist * lockZoom, fwd = reach(dx, dz, s0), back = reach(-dx, -dz, s0);
     const need = Math.max(0, R + M - fwd), room = Math.max(0, back - M);
-    const mouse = Math.min(Math.hypot(aimPoint.x - player.x, aimPoint.z - player.z) * 0.3, 5);
+    const mouse = Math.min(Math.hypot(lookPoint.x - player.x, lookPoint.z - player.z) * 0.3, 5);
     const off = Math.min(Math.max(need, mouse), room) * gate;
     lx = dx * off; lz = dz * off;
   } else if (shoulder) {
@@ -1791,7 +1814,7 @@ function step(t) {
   //   用臨界阻尼的彈簧追（不是直接貼上）：起步慢慢加速、快到的時候慢慢減速停下，不會一下甩到底 → 比較不暈、有重量感
   //   ω 越小越慢越「重」（設定的鏡頭緩衝）；上半身照樣用機體的轉向速度轉，鏡頭在後面追
   if (turning() && playing && !watching && player.alive && !garage.open) {
-    const w = CAM_SPRING[view.smooth] ?? CAM_SPRING[1], d = angleDiff(view.yaw, player.torsoYaw + Math.PI);
+    const w = CAM_SPRING[view.smooth] ?? CAM_SPRING[1], d = angleDiff(view.yaw, (autoOn() ? lookYaw : player.torsoYaw) + Math.PI);   // 自動鎖定：鏡頭跟滑鼠，不跟上半身
     camYawV += (w * w * d - 2 * w * camYawV) * raw;
     view.yaw += camYawV * raw;
   } else camYawV = 0;

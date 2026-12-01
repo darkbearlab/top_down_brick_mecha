@@ -11,6 +11,7 @@ import { setPerfPanel } from './perf.js';
 import { padCfg, setPadLayout } from './input.js';
 import { setViewMode, setViewSens, setViewSmooth, view } from './camview.js';
 import { BAL } from './parts.js';
+import { autoCfg, setAuto } from './autolock.js';
 
 const KEY = 'brickmecha.gfx';
 // 每一項：選項（值、顯示文字）、說明（花在哪）
@@ -105,6 +106,8 @@ function render() {
   if (view.mode === 'turn') row('轉向靈敏度', '', [[0.6, '低'], [1, '中'], [1.5, '高'], [2.2, '很高']], view.sens, v => setViewSens(v));
   if (view.mode === 'turn') row('鏡頭緩衝', '鏡頭追上半身時起步和停下都放慢；越高越穩、越有重量感，但反應越慢', [[0, '低'], [1, '中'], [2, '高']], view.smooth, v => setViewSmooth(v));
   const sep4 = document.createElement('div'); sep4.className = 'ssep'; body.appendChild(sep4);
+  row('自動鎖定（試玩）', '上半身自動轉向鎖住的敵人，所有武器都打它：滑鼠轉向鎖最靠近畫面中間的、固定鏡頭鎖最靠近游標的。按住 C（手把：按下左搖桿）暫時解除、自己瞄。線上模式不用', [[true, '開'], [false, '關']], autoCfg.on, v => setAuto('on', v));
+  if (autoCfg.on) row('自動鎖定的預判', '目標在移動時，照每把武器的彈速補幾成的提前量；越高越準', [[0, '不預判'], [0.3, '30%'], [0.6, '60%'], [1, '100%']], autoCfg.lead, v => setAuto('lead', v));
   row('命中判定', BAL.geoHit ? '照模型：打中哪裡就是哪裡，想打不同部位就換武器（狙擊 / 光束打軀幹、霰彈灑很開、垂直飛彈打頭和背部、火焰 / 燒夷彈打腳）' : '舊判定：整台一個圓，部位照攻擊方向的機率抽', [[true, '照模型'], [false, '舊判定']], BAL.geoHit, v => setRule('geoHit', v));
   row('總耐久過半擊毀', '所有部位的耐久加起來只剩一半就擊毀，不管軀幹還剩多少（敵我都算；雜魚只有一條血不影響）。戰鬥中打開時已經低於一半的，再被打中一下就會擊毀', [[true, '開'], [false, '關']], BAL.halfKill, v => setRule('halfKill', v));
   const sep5 = document.createElement('div'); sep5.className = 'ssep'; body.appendChild(sep5);

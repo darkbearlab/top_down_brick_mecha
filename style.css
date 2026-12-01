@@ -9,6 +9,8 @@ html, body {
 /* 游標旁的彈藥：左上 / 右上 = 左右手、左下 / 右下 = 左右背；正在用的那把亮起來 */
 #reticle { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 6; }
 #reticle.hidden { display: none; }
+#lockDot { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; border: 1px solid rgba(96, 240, 255, .75); pointer-events: none; z-index: 5; }
+#lockDot.hidden { display: none; }
 /* 字壓扁（橫的拉寬、直的壓矮）；開火時閃一下（main.js 用 animate） */
 #reticle span { position: absolute; white-space: nowrap; font: 700 13px/1 Bahnschrift, 'DIN Alternate', ui-monospace, Consolas, monospace; color: #8a909a;
   text-shadow: 0 0 3px #000, 0 1px 2px #000; transform: scale(1.18, 0.78); transition: color .12s; }

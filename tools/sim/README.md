@@ -25,6 +25,12 @@ node --import ./tools/sim/register.mjs tools/sim/hitrange.mjs --headless --w sni
 ```
 每把武器打靜止的機體：新判定（照模型，`BAL.geoHit`）和舊判定各打中幾成、打在哪個部位。`--target 配裝名字` 換靶、`--heavy` 用新數值。武器的部位特性在 `parts.js` 的 `HIT_PROF`
 
+## 移動靶（自動鎖定的預判）
+```
+node --import ./tools/sim/register.mjs tools/sim/leadrange.mjs --headless --dist 6,15,25
+```
+玩家的自動鎖定（`src/autolock.js`）打橫向移動、隨機換方向的靶，比較預判 0 / 30 / 60 / 100% 的命中率；預設用遠征的新數值，`--old` = 舊數值
+
 ## 換電腦的大腦
 `--brainA` / `--brainB`：`src/brains/` 裡的名字或 .js 路徑（沒給 = 遊戲內建 AI）。怎麼寫大腦見 [BRAINS.md](BRAINS.md)。
 
