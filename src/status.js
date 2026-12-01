@@ -120,7 +120,7 @@ export function updateStatus(m, dt) {
   for (let i = m.st.length - 1; i >= 0; i--) {
     const s = m.st[i], D = STATUS[s.id];
     // 掛的部位壞掉了（不是軀幹）：燒到軀幹
-    if (s.part && s.part !== 'torso' && (!m.parts[s.part] || m.parts[s.part].broken)) {
+    if (s.part && s.part !== 'torso' && (!m.parts[s.part] || m.parts[s.part].broken || s.part.startsWith('wpn') && m.parts['arm' + s.part[3]]?.broken)) {
       D.onEnd?.(m, s);
       m.st.splice(i, 1);
       if (s.id === 'burn' && s.t > 0) applyStatus(m, 'burn', { part: 'torso', dur: s.t, stacks: s.stacks * 0.7 });
@@ -136,7 +136,7 @@ export function updateStatus(m, dt) {
 
 // ---------- 給其他模組查的倍率 ----------
 // 某個掛點的武器燒起來 → 散布變大
-export const burnSpreadK = (m, slot) => 1 + 0.15 * statusStacks(m, 'burn', slot);
+export const burnSpreadK = (m, slot) => 1 + 0.15 * (statusStacks(m, 'burn', slot) + (slot?.startsWith('arm') ? statusStacks(m, 'burn', 'wpn' + slot[3]) : 0));   // 手臂或手上的武器燒起來都會歪
 // 頭燒起來 → 鎖定變慢
 export const burnLockK = m => 1 + 0.15 * statusStacks(m, 'burn', 'head');
 // 腳燒起來 → 變慢

@@ -46,6 +46,7 @@ html, body {
 .doll .head { width: 16px; height: 12px; }
 .doll .torso { width: 30px; height: 34px; }
 .doll .arm { width: 12px; height: 30px; }
+.doll .wpn { width: 5px; height: 22px; }
 .doll .legs { width: 30px; height: 26px; }
 .doll .none { visibility: hidden; }
 /* 總耐久（設定「總耐久過半擊毀」開著才顯示）：紅線 = 擊毀的位置 */

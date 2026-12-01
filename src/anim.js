@@ -226,7 +226,7 @@ export function animMech(m, dt, air = false) {
     let twT = 0, mF = 0, mS = 0, mAct = false, snap = false;
     for (const slot of SLOTS) {
       const a = A.arms[slot], kind = m.guns?.[slot]?.def?.kind, side = slot === 'armL' ? 1 : -1;
-      if (!a.geo || !m.parts[slot] || m.parts[slot].broken || stT) { a.mph = 0; a.th *= Math.exp(-10 * adt); continue; }
+      if (!a.geo || !m.parts[slot] || m.parts[slot].broken || m.parts['wpn' + slot[3]]?.broken || stT) { a.mph = 0; a.th *= Math.exp(-10 * adt); continue; }
       const sameLeg = A.legged && Math.sign(R.legs[0].hipP.x) === side ? 0 : 1;
       // 踏一步撐住：lead = 哪隻腳在前、bks = 上半身往後坐（正）還是壓上去（負）；方向 = 上半身朝的方向
       const stepIn = (lead, bks) => { A.bdx = sT; A.bdz = cT; if (A.legged) { A.bk = 1; A.bks = bks; A.lead = A.limp > 0.3 ? 1 - A.bad : lead; } };
@@ -456,7 +456,7 @@ export function animMech(m, dt, air = false) {
   for (const slot of ['armL', 'armR']) {
     const p = m.parts[slot], Ar = R.arms[slot];
     if (!p || !Ar) continue;
-    const a = A.arms[slot], side = slot === 'armL' ? 1 : -1, gun = m.guns?.[slot], def = gun?.def;
+    const a = A.arms[slot], side = slot === 'armL' ? 1 : -1, gun = m.parts['wpn' + slot[3]]?.broken ? null : m.guns?.[slot], def = gun?.def;   // 武器壞了 = 空手
     // 手臂受損：放鬆時垂得更低、一直發抖
     const dm = p.broken ? 0 : dmgOf(p), shake = dm * 0.014 * Math.sin(now * 31 + A.seed * 40 + side);
     const g = a.geo;
@@ -495,7 +495,7 @@ export function animMech(m, dt, air = false) {
     if (sw) { const t = 1 - sw.t / sw.dur; p.g.rotation.y = side * (1.1 - t * 2.4); }
     else p.g.rotation.y *= Math.exp(-12 * adt);
     // 開火：冷卻跳起來的那一幀 = 剛射出去 → 前臂馬上打直、後座力推一下
-    const cd = gun?.cd ?? 0, fired = adt > 0 && cd > a.pcd + 1e-4 && def?.kind !== 'shield';
+    const cd = gun?.cd ?? 0, fired = !!def && adt > 0 && cd > a.pcd + 1e-4 && def.kind !== 'shield';   // 冷卻會扣到負的：武器壞掉（沒有 def）那一刻不能當成剛開火
     a.pcd = cd;
     if (fired) {
       a.aim = 1; a.hold = 0.9;

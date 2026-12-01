@@ -1,6 +1,6 @@
 // ---------- 命中判定照模型（BAL.geoHit，2026-12-01）----------
 // 每台機體的判定 = 零件外型的方塊（shapes.js / parts.js 的資料，跟畫出來的模型同一份；無頭模式也有）
-//   上半身（軀幹、頭、手臂含武器、背部）跟著 torsoYaw、腳跟著 legYaw；架起來的背部武器會往上往前移；走路 / 揮手的動作不算
+//   上半身（軀幹、頭、手臂、手上的武器、背部）跟著 torsoYaw、腳跟著 legYaw；架起來的背部武器會往上往前移；走路 / 揮手的動作不算
 //   部位被打掉 → 那些方塊就沒有了（子彈穿過去）；腳打壞了還拖著 → 照樣擋子彈，傷害算在軀幹（mech.js hitMech）
 // 蟲子、蟲群、旋停機的模型是另外做的 → hasBoxes = false，照舊用圓和機率表
 // 沒有彈道的攻擊（火焰、光束劍、飛彈…）：samplePart 從攻擊的方向隨機打一條射線進去，碰到哪裡算哪裡
@@ -36,7 +36,7 @@ function build(m) {
     if (!m.parts[slot]) continue;
     const L = slotLayout(lo, slot, torsoS, armS), at = [L.mount[0] * V, hip + L.mount[1] * V, L.mount[2] * V];
     if (L.arm) add(out.torso, slot, armS.boxes, at, L.R);
-    if (L.WS) add(out.torso, slot, L.WS.boxes.map(([x, y, z, w, h, d]) => [x + L.off[0] * 2, y + L.off[1] * 2, z + L.off[2] * 2, w, h, d]), at, L.R);
+    if (L.WS) add(out.torso, L.arm && m.parts['wpn' + slot[3]] ? 'wpn' + slot[3] : slot, L.WS.boxes.map(([x, y, z, w, h, d]) => [x + L.off[0] * 2, y + L.off[1] * 2, z + L.off[2] * 2, w, h, d]), at, L.R);
   }
   if (pelvis) add(out.legs, 'legs', pelvis.boxes, [0, 0, 0]);
   if (leg && pelvis && pointOf(pelvis, 'legL')) for (const side of ['L', 'R']) {
@@ -69,7 +69,7 @@ export function rayParts(m, x, y, z, dx, dy, dz, t0, t1, pad = PAD) {
     const ux = (dx * c - dz * s) / k, uy = dy / k, uz = (dx * s + dz * c) / k;
     for (const q of B[key]) {
       const P = m.parts[q.p];
-      if (!P || P.broken && q.p !== 'legs') continue;
+      if (!P || P.broken && q.p !== 'legs' || q.p.startsWith('wpn') && m.parts['arm' + q.p[3]]?.broken) continue;   // 手臂沒了，手上的武器也不在那裡了
       let sy = 0, sz = 0;
       if (q.p === 'backL' || q.p === 'backR') { const r = m.readyK?.[q.p[4]] ?? 0; sy = READY[1] * r; sz = READY[2] * r; }
       let lo = t0, hi = bt;

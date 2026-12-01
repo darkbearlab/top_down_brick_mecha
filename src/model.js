@@ -228,7 +228,7 @@ const pointV = ([x, y, z]) => [x * V, y * V, z * V];
 // 跟 buildMechModel 一樣的骨架（root / legsG / torsoG / 每個部位一個群組，位置相同）和數字（hipY、muzzles），遊戲規則照常讀
 // 只有核心（菁英的 cores）要方塊資料：殼被剝開哪一面決定核心露不露出來（mech.js coreOpen）→ 只蓋那一塊的格子（voxbody.js 無頭樣板，沒有網格）
 const stubMat = () => ({ color: new THREE.Color(0xffffff), emissive: new THREE.Color(0), dispose() {} });
-export function buildMechBody(lo, team) {
+export function buildMechBody(lo, team, wpn = true) {   // wpn：手上的武器是獨立的部位（雜魚 false）
   const K = shapeKeys(lo), CO = lo.cores ?? {};
   const root = new THREE.Group(), legsG = new THREE.Group(), torsoG = new THREE.Group();
   const hipY = LEGS[lo.legs].hipY;
@@ -251,13 +251,14 @@ export function buildMechBody(lo, team) {
     const L = slotLayout(lo, slot, torsoS, armS);
     if (!L.arm && !L.W) continue;
     parts[slot] = part(torsoG, pointV(L.mount));
+    if (wpn && L.arm && L.W) parts['wpn' + slot[3]] = part(parts[slot].g, [L.sx * L.off[0] * V, L.off[1] * V, L.off[2] * V]);
     if (L.muzzle) muzzles[slot] = L.muzzle;
   }
   return { root, legsG, legs: [], torsoG, parts, muzzles, weapons: {}, hipY, rig: { legs: [], arms: {} }, body: true };
 }
 
-export function buildMechModel(lo, team) {
-  if (HEADLESS) return buildMechBody(lo, team);
+export function buildMechModel(lo, team, wpn = true) {
+  if (HEADLESS) return buildMechBody(lo, team, wpn);
   const K = shapeKeys(lo);
   const root = new THREE.Group();
   const legsG = new THREE.Group();
@@ -285,14 +286,14 @@ export function buildMechModel(lo, team) {
     const [mx, my, mz] = pointOf(torsoS, slot) ?? [0, 0, 0];
     const arm = slot.startsWith('arm');
     if (!arm && !W) continue;
-    const armorKey = armorOf(lo, slot);
-    const P = pal(armorKey, skinOf(lo, slot, team), W?.type);
+    const armorKey = armorOf(lo, slot), own = wpn && arm && !!W;   // own：武器自己一個部位（自己的方塊、材質、裝甲、顏色），掛在前臂上
+    const P = pal(armorKey, skinOf(lo, slot, team), own ? null : W?.type);
     const boxes = arm ? [...armS.boxes] : [];
     // 武器接在手上 / 背上（細格單位：位移 ×2）
     const off = arm ? pointOf(armS, 'hand') ?? HAND : [0, 0, 0];
     const WS = W && getShape(`weapon:${id}`);
     const nArm = boxes.length;
-    if (WS) for (const [x, y, z, w, h, d, k] of WS.boxes) boxes.push([x + off[0] * 2, y + off[1] * 2, z + off[2] * 2, w, h, d, k]);
+    if (WS && !own) for (const [x, y, z, w, h, d, k] of WS.boxes) boxes.push([x + off[0] * 2, y + off[1] * 2, z + off[2] * 2, w, h, d, k]);
     // 右邊（armR、backR）= 左邊的鏡像：手臂、武器、槍口、刀身都左右翻過來
     const R = slot.endsWith('R'), sx = R ? -1 : 1;
     const p = partGroup(R ? boxes.map(([x, y, z, w, h, d, k]) => [-x - w, y, z, w, h, d, k]) : boxes, P, torsoG, armorKey);
@@ -302,7 +303,7 @@ export function buildMechModel(lo, team) {
     let foreG = p.g, EP = null;
     if (arm && split) {
       const J = jointsOf(armS, 'arm'), ey = Math.round(J.elbow[1] * 2), wb = boxes.slice(nArm);
-      const [upper, fore] = p.g.children[0].userData.vb.segment(`arm:${ey}:${id ?? ''}:${R ? 'R' : 'L'}`, 2, (vx, vy, vz) => {
+      const [upper, fore] = p.g.children[0].userData.vb.segment(`arm:${ey}:${own ? '' : id ?? ''}:${R ? 'R' : 'L'}`, 2, (vx, vy, vz) => {
         if (vy < ey) return 1;
         const ux = R ? -vx - 1 : vx;
         for (const [x, y, z, w, h, d] of wb) if (ux >= x && ux < x + w && vy >= y && vy < y + h && vz >= z && vz < z + d) return 1;
@@ -313,6 +314,13 @@ export function buildMechModel(lo, team) {
       foreG.position.copy(EP); fore.position.copy(EP).negate();
       p.g.add(upper, foreG); foreG.add(fore);
       arms[slot] = { shoulder: p.g, elbow: foreG, elbowP: EP, handP: pv(off, sx) };
+    }
+    if (own) {
+      const key = 'wpn' + slot[3], ak = armorOf(lo, key);
+      const q = parts[key] = partGroup(R ? WS.boxes.map(([x, y, z, w, h, d, k]) => [-x - w, y, z, w, h, d, k]) : WS.boxes, pal(ak, skinOf(lo, key, team), W.type), foreG, ak);
+      q.g.position.copy(pv(off, sx));
+      if (EP) q.g.position.sub(EP);
+      q.g.userData.wpnRoot = true;   // 手臂的磨損不能算到武器的方塊（mech.js wearPool）
     }
     if (W) {
       muzzles[slot] = slotLayout(lo, slot, torsoS, armS).muzzle;

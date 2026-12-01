@@ -67,6 +67,12 @@ export const ARMS = {
 export const ARMOR_GROUP = { head: 'head', torso: 'torso', legs: 'legs', armL: 'arms', armR: 'arms', wpnL: 'arms', wpnR: 'arms', backL: 'torso', backR: 'torso' };
 export const armorOf = (lo, slot) => lo.armor[slot] ?? lo.armor[ARMOR_GROUP[slot]];
 export const skinOf = (lo, slot, team) => lo.skin?.[slot] ?? team;
+// 手上的武器是獨立的部位（2026-12-01，只有王牌機；雜魚整台一條血，武器照舊算在手臂上）：掛點 armL 的武器 = 部位 wpnL（背部武器的部位就是掛點本身）
+//   武器壞了 → 手臂還在、那把不能用；手臂壞了 → 那一邊不能開火、武器也打不到，但武器沒有壞（打完還拿得到）
+//   耐久照重量（沒寫 hp 的話）：機槍 58、機砲 / 狙擊 74、盾牌 82；對戰模擬每場約壞 0.43 把武器、0.34 隻手臂，一邊不能開火的次數跟拆開前差不多（盾牌被打到先扣防護耐久 guard，guard 打完這個部位才壞）
+export const wpnPart = slot => slot?.startsWith('arm') ? 'wpn' + slot[3] : slot;
+export const gunSlot = part => part?.startsWith('wpn') ? 'arm' + part[3] : part;
+export const wpnHp = id => Math.round((WEAPONS[id].hp ?? WEAPONS[id].weight * 6 + 25) * HP_MUL);
 export const limbOf = (lo, side) => ARMS[lo['limb' + side]] ? lo['limb' + side] : ARMS[lo.core] ? lo.core : 'std';
 // 腳：hipY = 髖部高度（上半身架在這）
 export const LEGS = {
@@ -607,7 +613,7 @@ export function computeSpec(lo, noMass = false) {   // noMass：雜魚不吃重�
     turn: core.turn * (armOver ? 0.7 : 1) * [lo.armL, lo.armR].reduce((k, id) => k * (id ? WEAPONS[id].turnMul ?? 1 : 1), 1) * tk, spreadMul: armOver ? 1.6 : 1,
     regen: backOver ? 0.6 : 1, boost: legs.boost * (loadK > 1 ? 0.8 : 1) * ik,
     // 整體耐久 ×HP_MUL（節奏放慢、多打幾輪）；背部武器的掛架也有自己的耐久
-    hp: { head: head.hp * HP_MUL, torso: core.hp * HP_MUL, armL: Math.round(limbL.hp * HP_MUL), armR: Math.round(limbR.hp * HP_MUL), backL: 70 * HP_MUL * (WEAPONS[lo.backL]?.kind === 'module' ? 0.7 : 1), backR: 70 * HP_MUL * (WEAPONS[lo.backR]?.kind === 'module' ? 0.7 : 1), legs: legs.hp * HP_MUL },
+    hp: { head: head.hp * HP_MUL, torso: core.hp * HP_MUL, armL: Math.round(limbL.hp * HP_MUL), armR: Math.round(limbR.hp * HP_MUL), wpnL: lo.armL ? wpnHp(lo.armL) : 0, wpnR: lo.armR ? wpnHp(lo.armR) : 0, backL: 70 * HP_MUL * (WEAPONS[lo.backL]?.kind === 'module' ? 0.7 : 1), backR: 70 * HP_MUL * (WEAPONS[lo.backR]?.kind === 'module' ? 0.7 : 1), legs: legs.hp * HP_MUL },
   };
 }
 

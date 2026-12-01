@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { HEADLESS, addMat, scene } from './core.js';
 import { rayBlock } from './arena.js';
-import { activeSlot } from './mech.js';
+import { activeSlot, slotBroken } from './mech.js';
 import { headStats } from './sensors.js';
 import { aimHeight } from './hitbox.js';
 import { flightTime, leadBy } from './weapons.js';
@@ -65,7 +65,7 @@ function torsoTime(p, firing) {
   const d = Math.hypot(A.x - p.x, A.z - p.z), ts = { L: null, R: null };
   for (const side of ['L', 'R']) {
     const slot = activeSlot(p, side), g = p.guns?.[slot];
-    if (!g || p.parts[slot]?.broken || g.ammo <= 0 || ['missile', 'split', 'vmissile', 'napalm', 'module', 'shield'].includes(g.def.kind)) continue;
+    if (!g || slotBroken(p, slot) || g.ammo <= 0 || ['missile', 'split', 'vmissile', 'napalm', 'module', 'shield'].includes(g.def.kind)) continue;
     ts[side] = flightTime(g.def, d);
   }
   const all = ['L', 'R'].filter(s => ts[s] != null), on = all.filter(s => firing?.[s]), use = on.length ? on : all;

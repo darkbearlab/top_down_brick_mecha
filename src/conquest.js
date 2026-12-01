@@ -38,7 +38,7 @@ import { H as MAP_H, W as MAP_W, grid, gridVer, isSolid, rayBlock } from './aren
 import { isBuilding } from './buildings.js';
 import { deviceReady } from './devices.js';
 import { ctrlOf, qDevice, setCtrl } from './control.js';
-import { hasModule, mechs, syncWear } from './mech.js';
+import { hasModule, mechs, slotBroken, syncWear } from './mech.js';
 import { DIFFS, breakPow, breakReach, enemies, removeEnemy, spawnEnemy } from './ai.js';
 import { CQ_ACES, EFFECT, ELITES, SQUADS, WEAPONS, fireTime, gruntOf } from './parts.js';
 import { DEVICES, inSmoke, smokeHides } from './tech.js';
@@ -399,7 +399,7 @@ function buffSum(team) {
 //   回去之後修到軀幹 ≥ 95%、沒有壞掉的部位、彈藥 ≥ 80% 才出發（最多待 20 秒）
 function firepower(e) {
   let all = 0, live = 0;
-  for (const [k, g] of Object.entries(e.guns)) { const w = wDps(g.def) * wSustain(g.def); all += w; if (!e.parts[k]?.broken && g.ammo > 0) live += w; }
+  for (const [k, g] of Object.entries(e.guns)) { const w = wDps(g.def) * wSustain(g.def); all += w; if (!slotBroken(e, k) && g.ammo > 0) live += w; }
   return all ? live / all : 1;
 }
 const medicNear = e => S.aces[e.cq.team].some(o => o !== e && o.alive && hasModule(o, 'repair') && Math.hypot(o.x - e.x, o.z - e.z) < 12);
@@ -584,7 +584,7 @@ export function postUpdate(e) {
 //   → 站在路上離那格 stand 格的地方，用打得壞牆的武器（ai.js breakPow：爆破炸藥、火箭、加農砲、打樁、騎槍…）打；打掉再找下一格，20 秒打不穿就放棄
 const BCOST = 5, DIR8 = [[1, 0, 10], [-1, 0, 10], [0, 1, 10], [0, -1, 10], [1, 1, 14], [1, -1, 14], [-1, 1, 14], [-1, -1, 14]];
 const BF = new Map();
-const breakers = e => ['armL', 'armR', 'backL', 'backR'].map(sl => e.guns[sl] && !e.parts[sl]?.broken && e.guns[sl].ammo > 0 && breakPow(e.guns[sl].def) >= 40 ? e.guns[sl].def : null).filter(Boolean);
+const breakers = e => ['armL', 'armR', 'backL', 'backR'].map(sl => e.guns[sl] && !slotBroken(e, sl) && e.guns[sl].ammo > 0 && breakPow(e.guns[sl].def) >= 40 ? e.guns[sl].def : null).filter(Boolean);
 function breachField(g) {
   let F = BF.get(g.key);
   const c0 = Math.floor(g.x + MAP_W / 2), r0 = Math.floor(g.z + MAP_H / 2);

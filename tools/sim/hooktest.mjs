@@ -25,9 +25,10 @@ const last = () => got.at(-1);
   damagePart(m, 'torso', 1e5);
   const i = last();
   check('軀幹打爆', got.length === 1 && i.cause === 'torso' && i.isPlayer && i.team === 'player', slots(i));
-  check('　還在的部位', slots(i) === 'armR,backL,backR,legs' && i.lost.sort().join() === 'armL,head,torso', `lost ${i.lost}`);
-  const a = i.parts.find(p => p.slot === 'armR'), l = i.parts.find(p => p.slot === 'legs');
+  check('　還在的部位', slots(i) === 'armR,backL,backR,legs,wpnL,wpnR' && i.lost.sort().join() === 'armL,head,torso', `lost ${i.lost}`);
+  const by = k => i.parts.find(p => p.slot === k), a = by('wpnR'), l = i.parts.find(p => p.slot === 'legs');
   check('　武器 id、彈藥', a.id === 'autocannon' && a.ammo === 123 && a.ammoMax > 123, JSON.stringify({ id: a.id, name: a.name, ammo: a.ammo, max: a.ammoMax }));
+  check('　左手臂打掉了，左手的武器還拿得到；手臂本身是 ARMS 的 id', by('wpnL').id === 'pile' && by('armR').id === 'std' && by('armR').ammo === null, `${by('wpnL').name}、${by('armR').name}`);
   check('　受損的部位照剩下的比例', l.id === 'biped' && l.k < 1 && l.k > 0.8, `${l.name} ${l.k.toFixed(2)}`);
   check('　誰打的、機體.destroyed', i.by === foe && m.destroyed === i);
   damagePart(m, 'torso', 1e5); reportDestroyed(m, 'fall');
@@ -73,12 +74,12 @@ const last = () => got.at(-1);
   check('鉤子出錯不會擋住擊毀和其他鉤子', !m.alive && got.length === n + 1 && after === 1 && logged === 1);
   bad(); o2(); off();
   const m2 = mk(); damagePart(m2, 'torso', 1e5);
-  check('取消後不再通知，但 機體.destroyed 還是有', got.length === n + 1 && after === 1 && m2.destroyed?.parts.length === 6);
+  check('取消後不再通知，但 機體.destroyed 還是有', got.length === n + 1 && after === 1 && m2.destroyed?.parts.length === 8);
 }
 { // 空手、盾牌
   const m = makeMech({ team: 'player', colors: C, loadout: { ...LO, armL: null, backL: null, armR: 'shield' } }); m.guns = makeGuns(m.loadout);
   const P = survivingParts(m), by = s => P.find(p => p.slot === s);
-  check('空手的手臂也列出來、盾牌有剩餘量、空的背部沒有', by('armL').id === null && by('armR').shield > 0 && by('armR').ammo === null && !by('backL'), P.map(p => `${p.slot}:${p.id}`).join(' '));
+  check('手臂和武器分開列、盾牌有剩餘量、空的掛點沒有', by('armL').id === 'std' && !by('wpnL') && by('wpnR').id === 'shield' && by('wpnR').shield > 0 && by('wpnR').ammo === null && by('armR').shield === null && !by('backL'), P.map(p => `${p.slot}:${p.id}`).join(' '));
 }
 console.log(fail ? `\n${fail} 項失敗` : '\n全部通過');
 process.exit(fail ? 1 : 0);

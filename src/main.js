@@ -20,7 +20,7 @@ import { closeSettings, openSettings, settingsOpen } from './settings.js';
 import { perfBegin, perfEnd } from './perf.js';
 import { hideMech, showCam, showMech, showScene, updateShowroom } from './showroom.js';
 import { openWorkshop, updateWorkshop, workshopOpen, wsCam, wsScene } from './workshop.js';
-import { HALF, halfRule, totalHp, ENEMY_COLORS, PLAYER_COLORS, activeSlot, collideMechs, driveMech, facing, makeMech, mechs, poseMech, muzzleOf, removeMech, syncWear, toggleReady, tryBoost, wantsLock } from './mech.js';
+import { setPart, slotBroken, HALF, halfRule, totalHp, ENEMY_COLORS, PLAYER_COLORS, activeSlot, collideMechs, driveMech, facing, makeMech, mechs, poseMech, muzzleOf, removeMech, syncWear, toggleReady, tryBoost, wantsLock } from './mech.js';
 import { ARENA_LAYOUT, buildLayerBuildings, resetBuildings, setBuildingLayer, setLayout, updateBuildings } from './buildings.js';
 import { SLOW_K, clearHusks, clearWrecks, killCam, setHuskLayer, updateWrecks } from './wreck.js';
 import { autoCfg, autoTarget, clearAuto, updateAuto } from './autolock.js';
@@ -874,8 +874,9 @@ function offerGun(p) {
 }
 function equip(p, slot) {
   removeProp(p);
+  const junk = slot.startsWith('arm') && !!player.parts['wpn' + slot[3]]?.broken;   // 壞掉的武器不會留在地上（不然丟掉再撿回來就修好了）
   const prev = refit(slot, p.weapon);
-  if (prev) { const a = player.torsoYaw + Math.PI; addProp('gun', player.x + Math.sin(a) * 1.6, player.z + Math.cos(a) * 1.6, { weapon: prev }); }
+  if (prev && !junk) { const a = player.torsoYaw + Math.PI; addProp('gun', player.x + Math.sin(a) * 1.6, player.z + Math.cos(a) * 1.6, { weapon: prev }); }
   toast(`${SLOT_NAMES[slot]}：${WEAPONS[p.weapon].name}`); sfx.reload();
 }
 // 換武器 = 照新的配裝重組一台，再把原本的狀態搬過去（各部位耐久比例、壞掉的部位、其他武器的彈藥比例、速度、能量）
@@ -896,10 +897,9 @@ function rebuild(lo, fresh, repair) {
   spawnRunPlayer(old.x, old.z, old.torsoYaw);
   Object.assign(player, st);
   for (const k in player.parts) {
-    const q = player.parts[k], o = keep[k];
-    if (!o || repair) continue;
-    if (o.broken && k !== 'torso') { q.hp = 0; q.broken = true; if (k === 'legs') q.mat.color.setHex(0x5a5048); else q.g.visible = false; }
-    else { q.hp = Math.max(1, q.max * o.r); syncWear(player, k, 0, 0, true); }
+    const o = keep[k];
+    if (!o || repair || fresh?.startsWith('arm') && k === 'wpn' + fresh[3]) continue;   // 手上換了新武器：武器是新的（手臂照舊）
+    setPart(player, k, o.broken ? 0 : o.r);
   }
   for (const s in player.guns) { const g = player.guns[s]; if (s !== fresh && ammo[s] != null && g.max !== Infinity) g.ammo = Math.round(g.max * ammo[s]); }
 }
@@ -1140,8 +1140,7 @@ function restoreBoss(B) {
   for (const k in player.parts) {
     const q = player.parts[k], o = P.parts[k];
     if (!o) continue;
-    if (o[1] && k !== 'torso') { q.hp = 0; q.broken = true; if (k === 'legs') q.mat.color.setHex(0x5a5048); else q.g.visible = false; }
-    else { q.hp = Math.max(1, o[0]); syncWear(player, k, 0, 0, true); }
+    setPart(player, k, o[1] ? 0 : o[0] / q.max);
   }
   for (const s in player.guns) if (P.ammo[s] != null) player.guns[s].ammo = P.ammo[s];
   player.energy = P.energy;
@@ -1461,8 +1460,8 @@ function paintTotal(el, m) {
 function gunState(m, slot) {
   const g = m.guns[slot];
   if (!g) return '—';
-  if (m.parts[slot]?.broken) return '<span class="bad">損毀</span>';
-  if (g.def.kind === 'module') return m.parts[slot]?.broken ? '<span class="bad">損毀</span>' : '作用中';
+  if (slotBroken(m, slot)) return `<span class="bad">${m.parts[slot]?.broken && slot.startsWith('arm') ? '手臂損毀' : '損毀'}</span>`;
+  if (g.def.kind === 'module') return '作用中';
   if (g.def.kind === 'shield') return m.shield ? `${Math.ceil(m.shield.hp)}/${Math.round(m.shield.max)}` : '—';
   if (g.ammo <= 0) return '<span class="bad">彈盡</span>';
   if (m.deployT[slot.slice(-1)] > 0 && activeSlot(m, slot.slice(-1)) === slot) return '展開中';
@@ -1496,7 +1495,7 @@ function updateReticle(show) {
     const g = p.guns[s], side = s.slice(-1);
     let txt = '', bad = false;   // 沒裝武器的槽：不顯示（原本寫 'NaN'，會在準星旁邊跑出來）
     if (g) {
-      if (p.parts[s]?.broken) { txt = '×'; bad = true; }
+      if (slotBroken(p, s)) { txt = '×'; bad = true; }
       else if (g.def.kind === 'shield') txt = p.shield ? `盾${Math.ceil(p.shield.hp)}` : '';
       else if (g.max === Infinity) txt = '∞';
       else { txt = String(g.ammo); bad = g.ammo <= 0; }
@@ -1720,7 +1719,7 @@ function step(t) {
   // 瞄準線：左右各一條，從那一邊目前準備好的武器的槍口、沿上半身正前方射出（子彈就是這樣飛的）；空手、壞掉、劍不畫
   for (const side of ['L', 'R']) {
     const slot = activeSlot(player, side), g = player.guns?.[slot];
-    if (playing && !watching && player.alive && !garage.open && !warping && !hopping && g && !player.parts[slot]?.broken && g.def.kind !== 'saber' && g.def.kind !== 'shield') {
+    if (playing && !watching && player.alive && !garage.open && !warping && !hopping && g && !slotBroken(player, slot) && g.def.kind !== 'saber' && g.def.kind !== 'shield') {
       // 子彈、光束照模型判定時會往目標收攏（weapons.js aimLine）：瞄準線跟著一樣斜（散布不畫）
       const mz = muzzleOf(player, slot), kind = g.def.kind, f = facing(player);
       const L = kind === 'bullet' || kind === 'beam' || kind === 'pulse' ? aimLine(player, mz, kind === 'pulse' ? null : aimPoint, g.def.hit, g.def) : { dx: f.x, dz: f.z, sl: 0 };

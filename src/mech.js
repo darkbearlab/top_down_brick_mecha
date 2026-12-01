@@ -14,7 +14,7 @@ import { collideBlocks, surfaceAt } from './arena.js';
 import { animMech } from './anim.js';
 import { RAMP, burnAt, burst, chipDebris, explosion, fire, flame, hitSparks, smoke, sparks, spawnGlow, spawnPuff, voxelBurst } from './fx.js';
 import { sfx } from './audio.js';
-import { armorOf, BAL, CORES, EFFECT, HEADS, LEGS, WEAPONS, computeSpec } from './parts.js';
+import { ARMS, armorOf, gunSlot, limbOf, skinOf, wpnPart, BAL, CORES, EFFECT, HEADS, LEGS, WEAPONS, computeSpec } from './parts.js';
 import { buildMechModel } from './model.js';
 import { CHIPS, DEVICES, hasChip } from './tech.js';
 import { isWreck, startDying, startWreck } from './wreck.js';
@@ -53,7 +53,7 @@ export function makeMech({ team, colors, loadout, x = 0, z = 0, yaw = Math.PI, h
   }
   const shieldSlot = ['armL', 'armR'].find(s => loadout[s] && WEAPONS[loadout[s]].kind === 'shield');
   if (grunt && shieldSlot) { spec.turn *= 0.35; spec.legTurn *= 0.5; }   // 盾兵：轉得非常慢 → 繞背打得到
-  const M = buildMechModel(loadout, colors);
+  const M = buildMechModel(loadout, colors, !grunt);
   const k = grunt ? (loadout.gscale ?? GRUNT_SCALE) : E?.scale ?? 1;   // gscale：比較大台的雜魚（戰車）
   M.root.scale.setScalar(k);
   // 雜魚腳下一圈派系色的光環：一群混在一起時一眼分得出誰是哪邊
@@ -92,6 +92,8 @@ export function makeMech({ team, colors, loadout, x = 0, z = 0, yaw = Math.PI, h
 export function setPart(m, k, r) {
   const p = m.parts[k];
   if (!p) return;
+  const sh = m.shield && !m.shield.front && wpnPart(m.shield.slot) === k ? m.shield : null;   // 盾牌：這個部位剩幾成 = 防護耐久剩幾成
+  if (sh) sh.hp = Math.max(0, r) * sh.max;
   if (r <= 0 && k !== 'torso') { p.hp = 0; p.broken = true; if (k === 'legs') p.mat.color.setHex(0x5a5048); else p.g.visible = false; return; }
   p.hp = Math.max(1, Math.min(1, r) * p.max);
   syncWear(m, k, 0, 0, true);
@@ -107,7 +109,10 @@ export function toWorld(m, [lx, ly, lz]) {
 export const HALF = 0.5;
 export function totalHp(m) { let a = 0, b = 0; for (const k in m.parts) { a += Math.max(0, m.parts[k].hp); b += m.parts[k].max; } return b ? a / b : 0; }
 export const halfRule = m => BAL.halfKill && !m.grunt && !m.bug && !m.swarm && !m.noRepair && !m.mirror;   // noRepair = 據點戰的大本營；mirror = 線上的鏡像（生死聽伺服器的）
-export const slotBroken = (m, slot) => !m.parts[slot] || m.parts[slot].broken;
+// 這個部位現在打不到 / 用不了：沒有、壞了，或是手上的武器但那隻手臂沒了
+export const partGone = (m, k) => !m.parts[k] || m.parts[k].broken || k.startsWith('wpn') && !!m.parts['arm' + k[3]]?.broken;
+// 這個掛點的武器不能用：手臂（背部）壞了，或手上的武器自己壞了
+export const slotBroken = (m, slot) => !m.parts[slot] || m.parts[slot].broken || !!m.parts[wpnPart(slot)]?.broken;
 // 背部武器架上肩膀時往上、往前移的量（方塊單位 1/16）
 const READY_OFF = [0, 3 / 16, 7 / 16];
 export function muzzleOf(m, slot) {
@@ -419,7 +424,8 @@ function pickPart(m, dir, right) {
   const T = HIT_TABLE[dir], near = right ? 'R' : 'L';
   let r = Math.random() * Object.values(T).reduce((a, b) => a + b, 0), k = 'torso';
   for (const key in T) { if ((r -= T[key]) < 0) { k = key; break; } }
-  const part = k === 'arm' ? 'arm' + near : k === 'back' ? 'back' + near : k;
+  let part = k === 'arm' ? 'arm' + near : k === 'back' ? 'back' + near : k;
+  if (part.startsWith('arm') && !partGone(m, 'wpn' + part[3]) && Math.random() < 0.15) part = 'wpn' + part[3];   // 舊判定：打到手臂有 15% 打在手上的武器
   return !m.parts[part] || m.parts[part].broken ? 'torso' : part;
 }
 // power：拿來判斷失衡的武器原始威力（不吃難度倍率）；沒給就用 dmg
@@ -442,7 +448,7 @@ export function hitMech(m, dmg, dx, dz, kb = 0, type = 'kinetic', forced = null,
   }
   // 盾牌：從盾那一側前方來的攻擊先打在盾上
   const Sh = m.shield;
-  if (Sh && Sh.hp > 0 && !m.parts[Sh.slot]?.broken) {
+  if (Sh && Sh.hp > 0 && !slotBroken(m, Sh.slot)) {
     const f = facing(m), sd = Sh.front ? 0 : Sh.slot === 'armL' ? 1 : -1;   // front：正面的甲殼（衝鋒蟲），不偏哪一邊
     let cx = f.x + f.z * 0.7 * sd, cz = f.z - f.x * 0.7 * sd;
     const cl = Math.hypot(cx, cz); cx /= cl; cz /= cl;
@@ -450,7 +456,7 @@ export function hitMech(m, dmg, dx, dz, kb = 0, type = 'kinetic', forced = null,
       const eff = EFFECT[type][Sh.armor] ?? 1, take = dmg * eff * (splash ? 0.5 : 1);
       Sh.hp -= take;
       if (CL.on) log('hit', { tgt: m.id, ...srcOf(), part: 'shield', raw: Math.round(dmg), eff, shield: true, amt: Math.round(take) });
-      m.parts[Sh.slot].flash = 0.07;
+      (m.parts[wpnPart(Sh.slot)] ?? m.parts[Sh.slot]).flash = 0.07;
       m.vx += dx * kb * 0.5; m.vz += dz * kb * 0.5;
       if (Sh.hp <= 0) breakShield(m, dx, dz);
       if (!splash) return { part: Sh.slot, eff: Math.min(eff, 0.5), shield: true };
@@ -470,11 +476,20 @@ export function hitMech(m, dmg, dx, dz, kb = 0, type = 'kinetic', forced = null,
   const hdir = ah < 0.7 ? 'front' : ah < 2.27 ? 'side' : 'rear';
   // 雜魚機整台算同一個部位
   let part = m.grunt ? 'torso' : forced ?? (BAL.geoHit && hasBoxes(m) ? struck ?? samplePart(m, dx, dz) : pickPart(m, dir, right));
-  if (!forced && (!m.parts[part] || m.parts[part].broken)) part = 'torso';   // 打壞的腳還在（拖著）：傷害算在軀幹
+  if (!forced && partGone(m, part)) part = 'torso';   // 打壞的腳還在（拖著）：傷害算在軀幹
   // 弱點標定：被標記的機體，大多打到軀幹以外還沒壞的部位
   if (!m.grunt && !forced && hasStatus(m, 'mark') && Math.random() < 0.75) {
-    const opts = Object.keys(m.parts).filter(k => k !== 'torso' && !m.parts[k].broken);
+    const opts = Object.keys(m.parts).filter(k => k !== 'torso' && !partGone(m, k));
     if (opts.length) part = opts[Math.floor(Math.random() * opts.length)];
+  }
+  // 打在盾牌本身（從擋不到的方向）：一樣扣盾牌的防護耐久，打完盾牌才壞
+  if (Sh && !Sh.front && Sh.hp > 0 && part === wpnPart(Sh.slot) && part !== Sh.slot) {
+    const eff = EFFECT[type][Sh.armor] ?? 1, take = dmg * eff;
+    Sh.hp -= take; m.parts[part].flash = 0.07;
+    m.vx += dx * kb; m.vz += dz * kb;
+    if (CL.on) log('hit', { tgt: m.id, ...srcOf(), part: 'shield', raw: Math.round(dmg), eff, shield: true, amt: Math.round(take) });
+    if (Sh.hp <= 0) breakShield(m, dx, dz);
+    return { part, eff, shield: true };
   }
   // 核心：殼在攻擊者那一面被剝開了 → 子彈大多打進去（瞄準中間），打到就一擊打爆那個部位（關鍵部位 = 整台）
   if (!m.grunt) {
@@ -558,7 +573,9 @@ function wearPool(m, p) {
   const bodies = [], cb = [], ci = [];
   let surf = 0;
   const maxD = p.core ? 3 : 2;
-  for (const g of groups) g.traverse(o => {
+  // 手臂底下掛著的武器是另一個部位，不算進來
+  const visit = (o, fn, top = true) => { if (!top && o.userData.wpnRoot) return; fn(o); for (const c of o.children) visit(c, fn, false); };
+  for (const g of groups) visit(g, o => {
     const b = o.userData.vb;
     if (!b || o.userData.core) return;
     const k = bodies.push({ o, b }) - 1;
@@ -665,8 +682,8 @@ export function damagePart(m, name, dmg, dx = 0, dz = 0) {
   if (m.grunt) name = 'torso';
   const p = m.parts[name];
   if (!m.alive || !p) return;
+  if (name !== 'torso' && partGone(m, name)) return;   // 已經壞了（或手臂沒了的武器）：不再扣
   p.flash = 0.07;
-  if (p.broken && name !== 'torso') return;
   if (CL.on) log('dmg', { tgt: m.id, part: name, amt: Math.round(Math.min(dmg, p.hp) * 10) / 10, ...srcOf() });
   p.hp -= dmg;
   if (p.hp > 0) { syncWear(m, name, dx, dz); checkHalf(m, dx, dz); return; }
@@ -674,6 +691,7 @@ export function damagePart(m, name, dmg, dx = 0, dz = 0) {
   if (name === 'torso') { if (CL.on) log('kill', { tgt: m.id, ...srcOf() }); destroyMech(m, dx, dz); return; }
   if (p.broken) return;
   p.broken = true;
+  if (m.shield && !m.shield.front && wpnPart(m.shield.slot) === name) m.shield.hp = 0;   // 盾牌這個部位被別的方式打壞（燃燒…）
   if (CL.on) log('break', { tgt: m.id, part: name, ...srcOf() });
   breakPart(m, name, dx, dz);
   checkHalf(m, dx, dz);
@@ -699,18 +717,20 @@ function checkHalf(m, dx, dz) {
 // 雜魚、蟲子、誘餌不算；軀幹被打爆時 parts 裡沒有軀幹，過半擊毀時軀幹可能還在
 const aceHooks = new Set();
 export function onAceDestroyed(fn) { aceHooks.add(fn); return () => aceHooks.delete(fn); }
-// 還沒壞的部位：{ slot, id（零件 / 武器 id，空手 = null）、name, hp, max, k（剩幾成）、armor（裝甲種類）、ammo / ammoMax（吃彈藥的武器才有，不然 null）、shield（盾牌剩多少，沒有 = null）}
-//   slot：head / torso / legs / armL / armR / backL / backR（手臂沒裝武器也算一個部位）
+// 還沒壞的部位：{ slot, id（零件 / 武器 id）, name, hp, max, k（剩幾成；盾牌 = 防護耐久剩幾成）, armor（裝甲種類）, skin（{ accent, glow } 這個部位的顏色）,
+//   ammo / ammoMax（吃彈藥的武器才有，不然 null）, shield（盾牌剩多少，沒有 = null）}
+//   slot：head / torso / legs / armL / armR（手臂本身：ARMS 的 id）/ wpnL / wpnR（手上的武器）/ backL / backR（背部武器）；沒裝武器的掛點沒有這一項
+//   手臂被打掉但武器沒壞 → 武器還在清單裡（打完拿得到）
 const PART_TABLE = { head: [HEADS, 'head'], torso: [CORES, 'core'], legs: [LEGS, 'legs'] };
 export function survivingParts(m) {
   const out = [], lo = m.loadout;
   for (const slot in m.parts) {
     const p = m.parts[slot];
     if (p.broken || !(p.hp > 0)) continue;
-    const T = PART_TABLE[slot], id = (T ? lo[T[1]] : lo[slot]) ?? null, def = id ? (T ? T[0] : WEAPONS)[id] : null, g = m.guns?.[slot];
-    const uses = g && Number.isFinite(g.max);
-    out.push({ slot, id, name: def?.name ?? (slot.startsWith('arm') ? '空手' : slot), hp: p.hp, max: p.max, k: p.hp / p.max, armor: p.armor,
-      ammo: uses ? g.ammo : null, ammoMax: uses ? g.max : null, shield: m.shield?.slot === slot && m.shield.hp > 0 ? m.shield.hp : null });
+    const T = PART_TABLE[slot], arm = slot.startsWith('arm'), gs = gunSlot(slot), id = (T ? lo[T[1]] : arm ? limbOf(lo, slot[3]) : lo[gs]) ?? null, def = id ? (T ? T[0] : arm ? ARMS : WEAPONS)[id] : null;
+    const g = arm ? null : m.guns?.[gs], uses = g && Number.isFinite(g.max), sh = !arm && m.shield && !m.shield.front && m.shield.slot === gs ? m.shield : null, C = skinOf(lo, slot, m.colors);
+    out.push({ slot, id, name: def?.name ?? slot, hp: p.hp, max: p.max, k: Math.min(p.hp / p.max, sh ? sh.hp / sh.max : 1), armor: p.armor, skin: { accent: C.accent, glow: C.glow },
+      ammo: uses ? g.ammo : null, ammoMax: uses ? g.max : null, shield: sh ? sh.hp : null });
   }
   return out;
 }
@@ -723,16 +743,16 @@ export function reportDestroyed(m, cause) {
 }
 
 const tmpV = new THREE.Vector3();
-// 盾牌打爆：那隻手臂（連盾）炸掉
+// 盾牌打爆：盾牌壞掉，手臂還在（雜魚的盾不是獨立部位：連手臂一起炸掉）
 function breakShield(m, dx, dz) {
-  const p = m.parts[m.shield.slot];
+  const name = m.parts[wpnPart(m.shield.slot)] ? wpnPart(m.shield.slot) : m.shield.slot, p = m.parts[name];
   m.shield.hp = 0;
   if (m.shield.front) { m.shield.onBreak?.(dx, dz); sfx.partBreak(); return; }   // 衝鋒蟲的正面甲殼：碎掉就好，本體不受影響
   if (m.grunt) {
     voxelBurst(p.g, 40, 5, m.x, m.z, dx * 3, dz * 3);
     p.g.visible = false; p.broken = true;
     sfx.partBreak();
-  } else if (!p.broken) { p.hp = 0; p.broken = true; breakPart(m, m.shield.slot, dx, dz); }
+  } else if (!p.broken) { p.hp = 0; p.broken = true; if (CL.on) log('break', { tgt: m.id, part: name, ...srcOf() }); breakPart(m, name, dx, dz); checkHalf(m, dx, dz); }
 }
 function breakPart(m, name, dx, dz) {
   // 彈藥架被打壞：彈藥壓回原本的上限、殉爆打軀幹
@@ -745,7 +765,7 @@ function breakPart(m, name, dx, dz) {
   const p = m.parts[name];
   voxelBurst(p.g, name === 'legs' ? 30 : 45, 5, m.x, m.z, dx * 3, dz * 3);
   p.g.getWorldPosition(tmpV);
-  explosion(tmpV.x, partY(m, name, tmpV.y), tmpV.z, name.startsWith('back') ? 0.6 : 0.45);
+  explosion(tmpV.x, partY(m, name, tmpV.y), tmpV.z, name.startsWith('back') ? 0.6 : name.startsWith('wpn') ? 0.3 : 0.45);
   sfx.partBreak();
   G.hitStop = Math.max(G.hitStop, 0.05);
   addTrauma(m.isPlayer ? 0.45 : 0.25);
@@ -923,8 +943,10 @@ export function poseMech(m, dt) {
     p.g.position.set(p.base0.x, p.base0.y + READY_OFF[1] * e, p.base0.z + READY_OFF[2] * e);
     p.g.rotation.x = -0.5 * Math.sin(e * Math.PI);   // 架上去的途中炮口先翹起來
   }
+  for (const s in M.weapons) if (M.weapons[s].blade) M.weapons[s].blade.visible = !m.parts[wpnPart(s)]?.broken;   // 光束劍：劍壞了刀身就沒了（修好會回來）
   for (const k in m.parts) {
     const p = m.parts[k];
+    if (k.startsWith('wpn') && m.parts['arm' + k[3]]?.broken) continue;   // 手臂沒了：武器不在那裡，不冒煙
     if (p.flash > 0) { p.flash -= dt; p.mat.emissive.setHex(p.flash > 0 ? 0x808080 : p.base); }
     const k01 = p.hp / p.max;
     if (!p.broken && k01 >= 0.5) continue;
