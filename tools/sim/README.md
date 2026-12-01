@@ -19,6 +19,12 @@ node --import ./tools/sim/register.mjs tools/sim/duel.mjs --a 突擊型 --b 狙�
 - 場地：對戰模式的 64×48 對稱場地，A 在左、B 在右
 - 數值：預設是舊數值（遊戲本體）。觀戰模式現在用的新數值（重火力，`src/heavy.js`）要加 `--patch tools/sim/patches/heavy.mjs`（同時換成新觀戰場地 96×72 街區；`--arena old / big` 可以單獨指定場地）
 
+## 靶場（命中判定、武器的部位特性）
+```
+node --import ./tools/sim/register.mjs tools/sim/hitrange.mjs --headless --w sniper,vmissile,fuel --dist 4,14
+```
+每把武器打靜止的機體：新判定（照模型，`BAL.geoHit`）和舊判定各打中幾成、打在哪個部位。`--target 配裝名字` 換靶、`--heavy` 用新數值。武器的部位特性在 `parts.js` 的 `HIT_PROF`
+
 ## 換電腦的大腦
 `--brainA` / `--brainB`：`src/brains/` 裡的名字或 .js 路徑（沒給 = 遊戲內建 AI）。怎麼寫大腦見 [BRAINS.md](BRAINS.md)。
 

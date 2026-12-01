@@ -183,6 +183,17 @@ WEAPONS.repairdrone = { name: '修理無人機', type: 'energy', mount: 'back', 
   desc: '背部模組・9 格內的隊友：每秒修 3.5% 耐久、補 2% 彈藥（不修自己）', info: '被動・耐久為一般背部的 7 成',
   model: [[-3, -3, -3, 6, 5, 6, 'f'], [-4, 2, -4, 8, 1, 8, 'w'], [-1, 3, -1, 2, 2, 2, 'g'], [-4, 3, -4, 2, 1, 2, 'g'], [2, 3, 2, 2, 1, 2, 'g']], muzzle: [0, 3, 0] };
 for (const k in WEAPONS) WEAPONS[k].id = k;
+// 打在機體的哪裡（BAL.geoHit，hitbox.js）：at = low 腳 / mid 軀幹（預設）/ high 頭；s = 上下散布倍率（標準差 = 軀幹高度 × 0.45 × s）；w = 左右散布（格，沒有彈道的攻擊用）
+//   想打哪裡就換武器：精準的（狙擊、加農砲、光束、騎槍）打軀幹；機槍、機砲什麼都磨；霰彈上下灑很開；垂直飛彈從上面砸頭和背部；火焰、燒夷彈、拋射爆炸打腳；打樁拳打手臂
+//   ground：落地爆炸的爆風有多少機率打在腳上（其他打軀幹）
+const HIT_PROF = {
+  mg: { s: 1.1 }, autocannon: { s: 0.9 }, acidcannon: { s: 0.9 }, plasma: { s: 0.9 }, shotgun: { s: 1.6 },
+  sniper: { s: 0.4 }, beam: { s: 0.5 }, pulse: { s: 0.4 }, cannon: { s: 0.5 },
+  saber: { s: 0.8, w: 0.55 }, lance: { s: 0.4, w: 0.15 },
+  flamer: { at: 'low', s: 1.3, w: 0.4 }, fuel: { at: 'low' },
+  napalm: { ground: 1 }, acid: { ground: 1 }, glauncher: { ground: 0.5 }, mortar: { ground: 0.5 }, howitzer: { ground: 0.5 }, demo: { ground: 0.5 },
+};
+for (const k in WEAPONS) WEAPONS[k].hit = HIT_PROF[k.replace(/_l$/, '')] ?? {};
 // ---------- 平衡實驗開關（預設 = 現在的玩法） ----------
 // tools/sim 的 --patch 檔可以改這些、也可以直接改 WEAPONS 的數值，拿來先模擬再決定要不要正式改
 //   staggerAccum：true = 失衡改成累積制（短時間內的威力加總超過腳的門檻才失衡，累積值每秒消退 門檻 × staggerDecay）
@@ -203,7 +214,9 @@ for (const k in WEAPONS) WEAPONS[k].id = k;
 // lobHitsBuildings：拋射彈（燒夷 / 酸液 / 榴彈 / 迫擊砲）和垂直飛彈飛得比建築低就撞上那棟，不再穿過去
 // bldByWeapon：武器打建築的倍率照類型（小口徑 ×0.25、機砲 ×0.6、能量 ×0.5、高爆爆風 ×1.5、打樁 ×2；REALISM_REPORT H2）
 export const fcsOn = m => !!m && (m.isPlayer || BAL.fcsAI === true || (BAL.fcsAI === 'ace' && !m.grunt));
-export const BAL = { headLockDmg: false, fcsAI: false, fcsPassive: false, lockHold: 0, lockHeat: 0.4, missilePerLock: false, missileTurnK: 1, bldByWeapon: true, lobHitsBuildings: true, massMove: true, massImpulse: true, hullFacing: true, wallLockK: 2, relock: 'during', staggerAccum: false, staggerDecay: 0.6, missileK: 0.8, lanceMode: 'dash', lanceIgnite: null, thrustT: 0.4, clearAheadK: 1, lanceWallK: 1 };   // 武器 id（戰鬥紀錄用；低階版是自己的 id）
+// geoHit：命中判定照模型（hitbox.js）：子彈有上下方向、打中哪塊方塊就算哪個部位；false = 舊判定（一個圓 + 照方向的機率表）。設定「命中判定」
+// halfKill：總耐久（所有部位加總）只剩一半就擊毀，不管軀幹還剩多少；雜魚、蟲子只有一條血不受影響，據點戰的大本營除外。設定「總耐久過半擊毀」
+export const BAL = { geoHit: true, halfKill: false, headLockDmg: false, fcsAI: false, fcsPassive: false, lockHold: 0, lockHeat: 0.4, missilePerLock: false, missileTurnK: 1, bldByWeapon: true, lobHitsBuildings: true, massMove: true, massImpulse: true, hullFacing: true, wallLockK: 2, relock: 'during', staggerAccum: false, staggerDecay: 0.6, missileK: 0.8, lanceMode: 'dash', lanceIgnite: null, thrustT: 0.4, clearAheadK: 1, lanceWallK: 1 };   // 武器 id（戰鬥紀錄用；低階版是自己的 id）
 export const HP_MUL = 1.35;
 
 // ---------- 敵人的主題（派系） ----------

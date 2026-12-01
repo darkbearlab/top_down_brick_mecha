@@ -20,10 +20,10 @@ import { closeSettings, openSettings, settingsOpen } from './settings.js';
 import { perfBegin, perfEnd } from './perf.js';
 import { hideMech, showCam, showMech, showScene, updateShowroom } from './showroom.js';
 import { openWorkshop, updateWorkshop, workshopOpen, wsCam, wsScene } from './workshop.js';
-import { ENEMY_COLORS, PLAYER_COLORS, activeSlot, collideMechs, driveMech, facing, makeMech, mechs, poseMech, muzzleOf, removeMech, syncWear, toggleReady, tryBoost, wantsLock } from './mech.js';
+import { HALF, halfRule, totalHp, ENEMY_COLORS, PLAYER_COLORS, activeSlot, collideMechs, driveMech, facing, makeMech, mechs, poseMech, muzzleOf, removeMech, syncWear, toggleReady, tryBoost, wantsLock } from './mech.js';
 import { ARENA_LAYOUT, buildLayerBuildings, resetBuildings, setBuildingLayer, setLayout, updateBuildings } from './buildings.js';
 import { SLOW_K, clearHusks, clearWrecks, killCam, setHuskLayer, updateWrecks } from './wreck.js';
-import { clearShots, makeGuns, updateGuns, updateShots } from './weapons.js';
+import { aimLine, clearShots, makeGuns, updateGuns, updateShots } from './weapons.js';
 import { AI, DIFFS, clearEnemies, enemies, keepEnemies, parkEnemy, removeEnemy, spawnEnemy, stepMech, unparkEnemy, updateEnemy } from './ai.js';
 import { applyFrame, pushFrame, setCtrl } from './control.js';
 import { connectOnline, disconnectOnline, loginOnline, online, onlineInfo, onlineSpecTarget, onlineStep, reconnectOnline, sendPick, sitOnline, standOnline } from './online.js';
@@ -460,7 +460,11 @@ function updateExploreHud() {
   if (EN.modsHtml !== mods) { EN.modsHtml = mods; $('enMods').innerHTML = mods; }
   const pt = promptText(EX.near);
   if (pt !== EX.prompt) { EX.prompt = pt; $('prompt').textContent = pt; $('prompt').classList.toggle('hidden', !pt); }
-  if (EX.boss) $('bossHp').style.width = (100 * Math.max(0, EX.boss.parts.torso.hp) / EX.boss.parts.torso.max) + '%';
+  if (EX.boss) {
+    // 總耐久過半擊毀：看軀幹和「離一半還多遠」哪個先到
+    const B = EX.boss, t = Math.max(0, B.parts.torso.hp) / B.parts.torso.max;
+    $('bossHp').style.width = 100 * (halfRule(B) ? Math.min(t, Math.max(0, (totalHp(B) - HALF) / (1 - HALF))) : t) + '%';
+  }
 }
 const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 function updateEndlessHud() {
@@ -1423,6 +1427,16 @@ function paintDoll(el, m, intel = true) {
     d.style.outlineColor = intel ? ARMORS[p.armor].css : 'transparent';
   }
 }
+// 總耐久條（BAL.halfKill）：紅線在一半的位置，剩到那裡就擊毀
+function paintTotal(el, m) {
+  const on = !!m?.alive && halfRule(m);
+  el.classList.toggle('hidden', !on);
+  if (!on) return;
+  const k = totalHp(m);
+  el.firstElementChild.style.width = `${k * 100}%`;
+  el.lastElementChild.textContent = `總耐久 ${Math.ceil(k * 100)}%`;
+  el.classList.toggle('low', k < HALF + 0.15);
+}
 function gunState(m, slot) {
   const g = m.guns[slot];
   if (!g) return '—';
@@ -1469,6 +1483,7 @@ function updateReticle(show) {
 function updateHud() {
   const p = player;
   paintDoll($('dollP'), p.alive ? p : null);
+  paintTotal($('totP'), p);
   // 每一邊：目前準備好的那把亮著（kbd 顯示左鍵 / 右鍵），另一把暗著（背部顯示切換鍵）
   const rows = SLOTS.map(s => {
     const g = p.guns[s], side = s.slice(-1), act = activeSlot(p, side) === s;
@@ -1497,6 +1512,7 @@ function updateHud() {
   $('target').classList.toggle('hidden', !best);
   if (best) {
     paintDoll($('dollE'), best, intel);
+    paintTotal($('totE'), best);
     $('tName').textContent = intel ? best.preset.name : '目標';
   }
   $('passive').classList.toggle('hidden', !(AI.passive && MODE.name === 'sandbox'));
@@ -1671,8 +1687,11 @@ function step(t) {
   for (const side of ['L', 'R']) {
     const slot = activeSlot(player, side), g = player.guns?.[slot];
     if (playing && !watching && player.alive && !garage.open && !warping && !hopping && g && !player.parts[slot]?.broken && g.def.kind !== 'saber' && g.def.kind !== 'shield') {
-      const f = facing(player), mz = muzzleOf(player, slot);
-      setLaser(guides[side], mz.x, mz.z, f.x, f.z, rayBlock(mz.x, mz.z, f.x, f.z, 22), mz.y, 0.3, 0.03);
+      // 子彈、光束照模型判定時會往目標收攏（weapons.js aimLine）：瞄準線跟著一樣斜（散布不畫）
+      const mz = muzzleOf(player, slot), kind = g.def.kind, f = facing(player);
+      const L = kind === 'bullet' || kind === 'beam' || kind === 'pulse' ? aimLine(player, mz, kind === 'pulse' ? null : aimPoint, g.def.hit) : { dx: f.x, dz: f.z, sl: 0 };
+      const len = L.sl < 0 ? Math.min(22, (0.05 - mz.y) / L.sl) : 22;
+      setLaser(guides[side], mz.x, mz.z, L.dx, L.dz, rayBlock(mz.x, mz.z, L.dx, L.dz, len), mz.y, 0.3, 0.03, L.sl);
     } else guides[side].g.visible = false;
   }
 

@@ -43,6 +43,14 @@ html, body {
 .doll .arm { width: 12px; height: 30px; }
 .doll .legs { width: 30px; height: 26px; }
 .doll .none { visibility: hidden; }
+/* 總耐久（設定「總耐久過半擊毀」開著才顯示）：紅線 = 擊毀的位置 */
+.tot { position: relative; height: 13px; margin-top: 6px; background: rgba(0, 0, 0, .45); border-radius: 3px; overflow: hidden; font-size: 10px; line-height: 13px; text-align: left; white-space: nowrap; }
+.tot.hidden { display: none; }
+.tot i { position: absolute; left: 0; top: 0; bottom: 0; background: #3a8a50; }
+.tot.low i { background: #b06028; }
+.tot::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff4040; z-index: 2; }
+.tot span { position: relative; z-index: 1; padding: 0 6px; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+#target .tot { min-width: 150px; }
 .doll .broken { background: #1a1b1f !important; box-shadow: inset 0 0 0 1px #ff4040; }
 .doll .hit { filter: brightness(2.2); }
 #guns { display: flex; flex-direction: column; gap: 3px; }

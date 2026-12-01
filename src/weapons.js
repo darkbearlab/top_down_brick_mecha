@@ -19,11 +19,12 @@
 // 敵人的子彈和光束比較慢，看得到、閃得掉
 import * as THREE from 'three';
 import { G, GFX, HEADLESS, UNIT_BOX, VOID, addMat, addTrauma, angleDiff, scene } from './core.js';
-import { isBlock, rayBlock, wallFace } from './arena.js';
+import { isBlock, rayBlock, tileAt, tileC, tileR, wallFace } from './arena.js';
 import { blastBuildings, buildingTop, damageBuilding, isBuilding } from './buildings.js';
 import { facing, hasModule, hitMech, impulseK, mechs, muzzleOf, slotBroken, slotLive, syncWear, updateReady, useEnergy } from './mech.js';
 import { RAMP, burnAt, casing, explosion, flame, hitSparks, makeLaser, muzzleFlash, muzzleFx, rampOf, scorch, setLaser, smoke, wallMark, sparks, spawnGlow, spawnPuff, repairFx } from './fx.js';
 import { BAL, DMG_TYPES, SLOTS, WEAPONS, fcsOn } from './parts.js';
+import { aimHeight, gauss, hasBoxes, hitR, rayParts, samplePart, samplePartTop } from './hitbox.js';
 import { sfx } from './audio.js';
 import { chipDmgK, chipRateK, chipSpreadK, empOff } from './tech.js';
 import { applyStatus, burnSpreadK } from './status.js';
@@ -106,6 +107,38 @@ export function updateGuns(m, triggers, dt, locks = [], aim = null) {
 const MZ_STYLE = { mg: 'mg', autocannon: 'ac', shotgun: 'shot', sniper: 'sniper', cannon: 'cannon', beam: 'beam' };
 const mzStyle = d => MZ_STYLE[(d.id ?? '').replace(/_l$/, '')] ?? (d.kind === 'beam' ? 'beam' : d.heavy ? 'cannon' : d.pellets ? 'shot' : (d.size ?? 0.1) >= 0.1 ? 'ac' : 'mg');
 const CASE_GAP = 0.04;   // 同一把槍最快每 0.04 秒彈一顆殼（機槍一秒 40 發，殼最多 25 顆）
+// ---------- 彈道往目標收攏（BAL.geoHit）----------
+// 槍在身體兩側、高低也不一樣：照模型判定的話，平行射出去的子彈只打得到對方的手臂、打不到頭和腳
+//   → 左右收到上半身正前方那條線、上下對到目標的高度；在目標的距離（槍口到目標至少算 1.5 格，貼身時不會歪太多）剛好對上
+// 目標：正前方最近、看得到的敵機（準星壓在上面的）；沒有就看前方左右一點、角度最近的（打提前量）；都沒有 = 準星的距離（玩家）或 12 格
+// 回傳 { dx, dz, sl, o, rem }：水平方向、每格上升多少（瞄正中間；散布見 slopeTo）、目標、槍口到目標還有多遠
+const CONV_MIN = 1.5;
+export function aimLine(m, mz, aim = null, prof = undefined) {
+  const f = facing(m);
+  if (!BAL.geoHit) return { dx: f.x, dz: f.z, sl: 0, o: null, rem: 1 };
+  let o = null, best = Infinity, D = 0, near = false;
+  for (const e of mechs) {
+    if (e === m || !e.alive || e.drop || e.team === m.team || e.team === 'none') continue;
+    const ox = e.x - m.x, oz = e.z - m.z, t = ox * f.x + oz * f.z, lat = Math.abs(ox * f.z - oz * f.x);
+    if (t < 0.5 || t > 45) continue;
+    const hit = lat < e.r + t * 0.06, sc = hit ? t : lat / t;
+    if (!hit && (near || lat > e.r + t * 0.3)) continue;
+    if (hit === near && sc >= best) continue;
+    const l = Math.hypot(ox, oz);
+    if (rayBlock(m.x, m.z, ox / l, oz / l, l) < l - e.r) continue;
+    near = hit; best = sc; o = e; D = t;
+  }
+  if (!o) D = m.isPlayer && aim ? Math.max(3, Math.hypot(aim.x - m.x, aim.z - m.z)) : 12;
+  const gx = mz.x - m.x, gz = mz.z - m.z, lat = gx * f.z - gz * f.x, rem = Math.max(CONV_MIN, D - (gx * f.x + gz * f.z));
+  // 槍口偏在 (f.z, −f.x) 那一側 lat 格 → 往回收
+  const a = Math.atan2(f.x, f.z) - Math.atan2(lat, rem);
+  return { dx: Math.sin(a), dz: Math.cos(a), sl: ((o ? aimHeight(o, prof) : 1.35) - mz.y) / rem, o, rem };
+}
+// 這一發的上下角度：抽一個落點高度，從槍口直直飛過去
+const slopeTo = (L, mz, prof) => !BAL.geoHit ? 0 : L.o ? (aimHeight(L.o, prof, gauss()) - mz.y) / L.rem : L.sl + gauss() * 0.31 * (prof?.s ?? 1) / L.rem;
+const geo = o => BAL.geoHit && hasBoxes(o);
+const partOf = (o, dx, dz, prof) => geo(o) ? samplePart(o, dx, dz, prof) : null;   // 沒有彈道的攻擊打中哪裡
+
 function fire(m, slot, d, locks, aim, salvoN = d.salvo ?? 1) {
   const enemy = !m.isPlayer;
   const mz = muzzleOf(m, slot), f = facing(m), base = Math.atan2(f.x, f.z);
@@ -118,11 +151,11 @@ function fire(m, slot, d, locks, aim, salvoN = d.salvo ?? 1) {
   if (d.kind === 'stream') { sprayFuel(m, d, mz, base, spreadK); return; }
   if (d.kind === 'napalm') { lobNapalm(m, d, mz, aim, f); return; }
   if (d.kind === 'bullet' || d.kind === 'beam') {
-    const n = d.pellets ?? 1;
+    const n = d.pellets ?? 1, L = aimLine(m, mz, aim, d.hit), la = Math.atan2(L.dx, L.dz);
     const spMul = enemy ? (d === WEAPONS.sniper ? SHOT_TUNE.sniper : SHOT_TUNE.enemy) : 1;
     for (let i = 0; i < n; i++) {
-      const a = base + (Math.random() - 0.5) * 2 * d.spread * spreadK;
-      spawnShot(m, d, mz.x, mz.y, mz.z, Math.sin(a), Math.cos(a), d.speed * spMul * (n > 1 ? R(0.85, 1.1) : 1));
+      const a = la + (Math.random() - 0.5) * 2 * d.spread * spreadK;
+      spawnShot(m, d, mz.x, mz.y, mz.z, Math.sin(a), Math.cos(a), d.speed * spMul * (n > 1 ? R(0.85, 1.1) : 1), slopeTo(L, mz, d.hit));
     }
     // 槍口火焰（照類別）：同一把槍同一幀只畫一次（新數值的機槍一幀可能射好幾發）；實彈武器從機匣彈出彈殼（往掛點外側）
     const gun = m.guns[slot], st = mzStyle(d);
@@ -173,14 +206,14 @@ function shotMesh(color, w, len) {
   scene.add(g);
   return g;
 }
-function spawnShot(m, d, x, y, z, dx, dz, speed) {
+function spawnShot(m, d, x, y, z, dx, dz, speed, dy = 0) {   // dy：每往前一格上升多少
   const enemy = !m.isPlayer, beam = d.kind === 'beam';
   const color = d.shotHex ?? (beam ? DMG_TYPES.energy.hex : enemy ? 0xff3a30 : d === WEAPONS.sniper ? 0xfff0c0 : 0xffd070);
   const len = beam ? 1.1 : d === WEAPONS.sniper ? 1.6 : (d.size ?? 0.1) * (enemy ? 2.5 : 6);
   const g = shotMesh(color, d.size ?? 0.1, len);
-  g.position.set(x, y, z); g.rotation.y = Math.atan2(dx, dz);
+  g.position.set(x, y, z); g.rotation.set(-Math.atan(dy), Math.atan2(dx, dz), 0, 'YXZ');
   if (G.tap) G.tap('sh', d.id, m.team, x, y, z, dx, dz, speed, d.life * d.speed / speed, m.isPlayer ? 1 : 0);   // 線上伺服器：客戶端畫一顆純外觀的（ghostShot）
-  shots.push({ kind: 'bullet', g, wid: d.id, owner: m, team: m.team, x, y, z, dx, dz, speed, life: d.life * d.speed / speed, dmg: d.dmg * (m.dmgMul ?? 1) * chipDmgK(m) * powerDmgK(m, d), power: d.dmg, kb: d.kb, type: d.type, trail: d.trail, heavy: d.heavy, splash: d.splash, corrode: d.corrode });
+  shots.push({ kind: 'bullet', g, wid: d.id, owner: m, team: m.team, x, y, z, dx, dz, dy, fresh: true, speed, life: d.life * d.speed / speed, dmg: d.dmg * (m.dmgMul ?? 1) * chipDmgK(m) * powerDmgK(m, d), power: d.dmg, kb: d.kb, type: d.type, trail: d.trail, heavy: d.heavy, splash: d.splash, corrode: d.corrode });
 }
 function missileMesh(m, d) {
   if (HEADLESS) return VOID;
@@ -225,7 +258,7 @@ function flameCone(m, d, mz, base, spreadK) {
     const ang = Math.atan2(ox, oz), da = Math.abs(Math.atan2(Math.sin(ang - base), Math.cos(ang - base)));
     if (da > arc + Math.atan2(o.r, dist)) continue;
     if (rayBlock(mz.x, mz.z, ox / dist, oz / dist, dist) < dist - o.r) continue;
-    const r = att(m, d.id, () => hitMech(o, dmg, ox / dist, oz / dist, d.kb, 'chemical', null, d.dmg, true));
+    const r = att(m, d.id, () => hitMech(o, dmg, ox / dist, oz / dist, d.kb, 'chemical', null, d.dmg, true, partOf(o, ox, oz, d.hit)));
     if (r && o.alive) applyStatus(o, 'burn', { part: r.part, stacks: d.burn });
   }
 }
@@ -236,12 +269,14 @@ function flameCone(m, d, mz, base, spreadK) {
 const FUEL_G = 14;
 const FUEL_RAMP = rampOf(0xff8a2a);
 function sprayFuel(m, d, mz, base, spreadK) {
-  const a = base + R(-1, 1) * 0.04 * spreadK, T = d.range / d.speed * R(0.92, 1.05), y0 = Math.max(0.3, mz.y - 0.05);
+  // 照模型：左右往目標收攏；射程內有目標 → 拋物線落在它的腳上（沒燒到的就落在腳邊變成油灘）
+  const L = aimLine(m, mz, null, d.hit), low = L.o && BAL.geoHit && hasBoxes(L.o) && !L.o.fly && L.rem < d.range * 0.95;
+  const a = (BAL.geoHit ? Math.atan2(L.dx, L.dz) : base) + R(-1, 1) * 0.04 * spreadK, T = d.range / d.speed * R(0.92, 1.05), y0 = Math.max(0.3, mz.y - 0.05);
   const vx = Math.sin(a) * d.speed + (m.vx ?? 0) * 0.4, vz = Math.cos(a) * d.speed + (m.vz ?? 0) * 0.4;
   const g = HEADLESS ? VOID : new THREE.Mesh(UNIT_BOX, glowMat(m.isPlayer ? 0xffa040 : 0xff6a28));
   g.position.set(mz.x, mz.y, mz.z); scene.add(g);
-  shots.push({ kind: 'fuel', g, wid: d.id, owner: m, team: m.team, x: mz.x, y: mz.y, z: mz.z, vx, vy: (0.5 * FUEL_G * T * T - y0) / T, vz, age: 0, T, d, wob: R(0.8, 1.25),
-    dmg: d.dmg * (m.dmgMul ?? 1) * chipDmgK(m), power: d.dmg, kb: d.kb, type: 'chemical' });
+  shots.push({ kind: 'fuel', g, wid: d.id, owner: m, team: m.team, x: mz.x, y: mz.y, z: mz.z, vx, vy: low ? (aimHeight(L.o, d.hit, gauss()) - mz.y) / (L.rem / Math.hypot(vx, vz)) + 0.5 * FUEL_G * L.rem / Math.hypot(vx, vz) : (0.5 * FUEL_G * T * T - y0) / T, vz, age: 0, T, d, wob: R(0.8, 1.25),
+    dmg: d.dmg * (m.dmgMul ?? 1) * chipDmgK(m), power: d.dmg, kb: d.kb, type: 'chemical', fresh: true });
   if (Math.random() < 0.5) spawnGlow({ x: mz.x, y: mz.y, z: mz.z, vx: vx * 0.25, vy: R(0, 0.6), vz: vz * 0.25, life: R(0.08, 0.14), s0: R(0.14, 0.2), s1: 0.05, ramp: RAMP.fire });
   m._flameN = (m._flameN ?? 0) + 1;
   if (m._flameN % 4 === 0) sfx.flame();
@@ -252,16 +287,23 @@ function stepFuel(s, i, dt) {
   s.vy -= FUEL_G * dt;
   const sp = Math.hypot(s.vx, s.vz) || 1, dx = s.vx / sp, dz = s.vz / sp, step = sp * dt;
   // 第一台被這一段路線碰到的敵機（2D，跟子彈一樣）
-  let hit = null, ht = step;
+  let hit = null, ht = step, struck = null;
+  const t0 = s.fresh ? -FRESH : 0; s.fresh = false;
   for (const o of mechs) {
     if (!o.alive || o.drop || o.team === s.team) continue;
+    if (geo(o)) {   // 照模型：燃料會往下掉，遠一點就燒到腳、再遠就落地
+      const q = sweepParts(o, s, dx, s.vy / sp, dz, t0, ht, 0.14);
+      if (q) { ht = q.t; hit = o; struck = q.part; }
+      continue;
+    }
     const ox = o.x - s.x, oz = o.z - s.z, t = ox * dx + oz * dz;
     if (t < -o.r || t > step + o.r) continue;
     const px = ox - dx * t, pz = oz - dz * t;
     if (px * px + pz * pz > o.r * o.r) continue;
     const tt = Math.max(0, t - Math.sqrt(o.r * o.r - px * px - pz * pz));
-    if (tt < ht) { ht = tt; hit = o; }
+    if (tt < ht) { ht = tt; hit = o; struck = null; }
   }
+  ht = Math.max(0, ht);
   const wall = rayBlock(s.x, s.z, dx, dz, ht);
   const splash = (x, y, z, n, nx, nz) => { for (let k = 0; k < n; k++) spawnGlow({ x, y, z, vx: -nx * R(0.5, 2) + R(-1.5, 1.5), vy: R(0.5, 2.5), vz: -nz * R(0.5, 2) + R(-1.5, 1.5), life: R(0.2, 0.4), s0: R(0.12, 0.22), s1: 0.02, ramp: RAMP.fire, drag: 1 }); };
   if (wall < ht) {
@@ -273,7 +315,7 @@ function stepFuel(s, i, dt) {
   }
   s.x += dx * ht; s.z += dz * ht; s.y += s.vy * dt;
   if (hit) {
-    const r = att(s.owner, s.wid, () => hitMech(hit, s.dmg, dx, dz, s.kb, 'chemical', null, s.power));
+    const r = att(s.owner, s.wid, () => hitMech(hit, s.dmg, dx, dz, s.kb, 'chemical', null, s.power, false, struck));
     if (r && hit.alive) applyStatus(hit, 'burn', { part: r.part, stacks: D.burn });
     splash(s.x, Math.max(0.4, s.y), s.z, 2, dx, dz);
     if (Math.random() < 0.12 && !hit.fly) addPuddle(hit.x + R(-0.4, 0.4), hit.z + R(-0.4, 0.4), D, s.team);   // 滴到腳下
@@ -354,8 +396,9 @@ function acidSplash(s) {
     if (!o.alive || o.drop || o.team === s.team) continue;
     const dx = o.x - s.x, dz = o.z - s.z, dist = Math.hypot(dx, dz);
     if (dist > s.splash + o.r) continue;
-    att(s.owner, s.wid, () => hitMech(o, s.dmg * 0.5, dx / (dist || 1), dz / (dist || 1), 0.3, 'chemical', 'torso', s.dmg * 0.3, true));
-    if (o.alive) applyStatus(o, 'corrode', { part: 'torso', stacks: 1 });
+    const at = blastPart(s, o);
+    att(s.owner, s.wid, () => hitMech(o, s.dmg * 0.5, dx / (dist || 1), dz / (dist || 1), 0.3, 'chemical', at, s.dmg * 0.3, true));
+    if (o.alive) applyStatus(o, 'corrode', { part: o.parts[at].broken ? 'torso' : at, stacks: 1 });
   }
 }
 // 地上一片會持續上狀態的區域：status = 'burn'（火海）/ 'corrode'（酸液）；每秒對裡面的敵機（team 以外）的腳疊 stacks 層
@@ -423,7 +466,7 @@ function updateSwing(m, dt) {
       if (dist > d.reach + o.r || Math.abs(da) > d.arc / 2 + 0.2) continue;
       s.done.add(o);
       const nx = ox / dist, nz = oz / dist;
-      const r = att(m, d.id, () => hitMech(o, d.dmg * (m.dmgMul ?? 1) * chipDmgK(m) * powerDmgK(m, d), nx, nz, d.kb, 'energy', null, d.dmg));
+      const r = att(m, d.id, () => hitMech(o, d.dmg * (m.dmgMul ?? 1) * chipDmgK(m) * powerDmgK(m, d), nx, nz, d.kb, 'energy', null, d.dmg, false, partOf(o, nx, nz, d.hit)));
       hitSparks(o.x - nx * o.r, 1.2, o.z - nz * o.r, -nx, -nz, 2.2, r && r.eff < 1);
       sparks(o.x - nx * o.r, 1.2, o.z - nz * o.r, 0x60e0ff, 14, nx, nz);
       sfx.saberHit();
@@ -454,19 +497,24 @@ function startPulse(m, slot, d) {
   m.pulses[slot] = P; livePulses.push(P);
   sfx.beam();
 }
-// 從 (x, z) 往 (dx, dz) 的射線：第一台敵機（圓）在多遠、是哪台
-function rayMech(m, x, z, dx, dz, maxLen) {
-  let best = null, bt = maxLen;
+// 從 (x, z) 往 (dx, dz) 的射線：第一台敵機在多遠、是哪台（照圓；給了高度 y 就照模型，順便回傳打中的部位）
+function rayMech(m, x, z, dx, dz, maxLen, y = null, sl = 0) {
+  let best = null, bt = maxLen, part = null;
   for (const o of mechs) {
     if (!o.alive || o.drop || o.team === m.team) continue;
+    if (y != null && geo(o)) {
+      const q = sweepParts(o, { x, y, z }, dx, sl, dz, -FRESH, bt);
+      if (q) { bt = q.t; best = o; part = q.part; }
+      continue;
+    }
     const ox = o.x - x, oz = o.z - z, t = ox * dx + oz * dz;
     if (t < -o.r || t > bt + o.r) continue;
     const px = ox - dx * t, pz = oz - dz * t, h = o.r * o.r - px * px - pz * pz;
     if (h < 0) continue;
     const tt = Math.max(0, t - Math.sqrt(h));
-    if (tt < bt) { bt = tt; best = o; }
+    if (tt < bt) { bt = tt; best = o; part = null; }
   }
-  return { o: best, t: bt };
+  return { o: best, t: Math.max(0, bt), part };
 }
 function updatePulses(m, dt) {
   let any = false;
@@ -475,22 +523,22 @@ function updatePulses(m, dt) {
     P.t += dt;
     if (!m.alive || slotBroken(m, slot) || P.t >= d.dur) { P.done = true; P.L.g.visible = false; delete m.pulses[slot]; continue; }
     any = P.t >= 0;
-    const mz = muzzleOf(m, slot), f = facing(m);
-    const wall = rayBlock(mz.x, mz.z, f.x, f.z, d.range), hit = rayMech(m, mz.x, mz.z, f.x, f.z, wall);
-    const len = hit.o ? hit.t : wall, ex = mz.x + f.x * len, ez = mz.z + f.z * len;
-    if (P.t < 0) { setLaser(P.L, mz.x, mz.z, f.x, f.z, len, mz.y, 0.2 + Math.random() * 0.35, 0.02); continue; }   // 充能
-    setLaser(P.L, mz.x, mz.z, f.x, f.z, len, mz.y, 0.9, 0.08 + Math.random() * 0.03);
-    if (Math.random() < 0.6) spawnGlow({ x: ex, y: mz.y, z: ez, vx: -f.x * 2, vy: R(0, 2), vz: -f.z * 2, life: 0.15, s0: 0.14, s1: 0, ramp: RAMP.armor });
+    const mz = muzzleOf(m, slot), A = aimLine(m, mz, null, d.hit), f = { x: A.dx, z: A.dz }, reach = toGround(mz.y, A.sl, d.range);
+    const wall = rayBlock(mz.x, mz.z, f.x, f.z, reach), hit = rayMech(m, mz.x, mz.z, f.x, f.z, wall, mz.y, A.sl);
+    const len = hit.o ? hit.t : wall, ex = mz.x + f.x * len, ez = mz.z + f.z * len, ey = mz.y + A.sl * len;
+    if (P.t < 0) { setLaser(P.L, mz.x, mz.z, f.x, f.z, len, mz.y, 0.2 + Math.random() * 0.35, 0.02, A.sl); continue; }   // 充能
+    setLaser(P.L, mz.x, mz.z, f.x, f.z, len, mz.y, 0.9, 0.08 + Math.random() * 0.03, A.sl);
+    if (Math.random() < 0.6) spawnGlow({ x: ex, y: ey, z: ez, vx: -f.x * 2, vy: R(0, 2), vz: -f.z * 2, life: 0.15, s0: 0.14, s1: 0, ramp: RAMP.armor });
     P.acc += dt;
     while (P.acc >= PULSE_TICK) {
       P.acc -= PULSE_TICK; P.n++;
       if (hit.o) {
-        const r = att(m, d.id, () => hitMech(hit.o, P.per, f.x, f.z, d.kb, 'energy', null, P.power));
-        sparks(ex, mz.y, ez, 0x60e0ff, 3, -f.x, -f.z);
-        if (P.n % 3 === 0) { hitSparks(ex, mz.y, ez, -f.x, -f.z, 0.7, r && r.eff < 1); r && r.eff < 1 ? sfx.armorHit() : sfx.hit(); }
-      } else if (wall < d.range - 0.05) {
-        damageBuilding(ex, mz.y, ez, P.per * (BAL.bldByWeapon ? 0.5 : 1), f.x, f.z);   // 能量：打建築 ×0.5
-        if (P.n % 4 === 0) { hitSparks(ex, mz.y, ez, -f.x, -f.z, 0.5); if (!isBuilding(ex + f.x * 0.05, ez + f.z * 0.05)) wallMark(wallFace(ex, ez, f.x, f.z), mz.y, 0.18); }
+        const r = att(m, d.id, () => hitMech(hit.o, P.per, f.x, f.z, d.kb, 'energy', null, P.power, false, hit.part));
+        sparks(ex, ey, ez, 0x60e0ff, 3, -f.x, -f.z);
+        if (P.n % 3 === 0) { hitSparks(ex, ey, ez, -f.x, -f.z, 0.7, r && r.eff < 1); r && r.eff < 1 ? sfx.armorHit() : sfx.hit(); }
+      } else if (wall < reach - 0.05) {
+        damageBuilding(ex, wallY(ex, ey, ez, f.x, f.z), ez, P.per * (BAL.bldByWeapon ? 0.5 : 1), f.x, f.z);   // 能量：打建築 ×0.5
+        if (P.n % 4 === 0) { hitSparks(ex, ey, ez, -f.x, -f.z, 0.5); if (!isBuilding(ex + f.x * 0.05, ez + f.z * 0.05)) wallMark(wallFace(ex, ez, f.x, f.z), ey, 0.18); }
       }
     }
   }
@@ -552,8 +600,8 @@ function updatePunch(m, dt) {
 
 // ---------- 命中 ----------
 // 火花依剋制關係：被裝甲擋下 = 藍白、剋制 = 更多更大
-function impact(s, o, nx, nz, dmg, forced) {
-  const r = att(s.owner, s.wid, () => hitMech(o, dmg, nx, nz, s.kb, s.type, forced, s.power ?? dmg));
+function impact(s, o, nx, nz, dmg, forced, struck = null) {
+  const r = att(s.owner, s.wid, () => hitMech(o, dmg, nx, nz, s.kb, s.type, forced, s.power ?? dmg, false, struck));
   const p = (s.heavy ? 2 : 1) * (r && r.eff > 1 ? 1.4 : 1);
   hitSparks(s.x, s.y, s.z, -nx, -nz, p, r && r.eff < 1);
   if (s.type === 'energy') sparks(s.x, s.y, s.z, 0x60e0ff, 6, -nx, -nz);
@@ -561,7 +609,9 @@ function impact(s, o, nx, nz, dmg, forced) {
   if (o.isPlayer) addTrauma(0.12 + s.kb * 0.04);
   return r;
 }
-// 爆風：直接命中的那台另外算，範圍內其他機體吃 40%（打軀幹）；加農砲的砲彈爆得更大、推得更遠、外圈較弱
+// 爆風打哪裡：落地爆炸的拋射彈（燒夷彈、榴彈、迫擊砲…，武器的 hit.ground）有機會打在腳上，其他打軀幹；雜魚、會飛的、腳壞了、炸在建築上 = 軀幹
+const blastPart = (s, o) => geo(o) && !o.grunt && !o.fly && !o.parts.legs?.broken && s.hitY == null && Math.random() < (s.d?.hit?.ground ?? 0) ? 'legs' : 'torso';
+// 爆風：直接命中的那台另外算，範圍內其他機體吃 40%（部位見 blastPart）；加農砲的砲彈爆得更大、推得更遠、外圈較弱
 function blast(s, x, y, z, direct) {
   const shell = s.kind === 'bullet';
   explosion(x, y, z, shell ? 0.95 : 0.38);
@@ -574,7 +624,7 @@ function blast(s, x, y, z, direct) {
     const dx = o.x - x, dz = o.z - z, dist = Math.hypot(dx, dz);
     if (dist > s.splash + o.r) continue;
     const fall = shell ? 1 - 0.5 * Math.max(0, dist - o.r) / s.splash : 1;   // 砲彈爆風越外圈越弱；飛彈維持原樣
-    att(s.owner, s.wid, () => hitMech(o, s.dmg * 0.4 * fall, dx / (dist || 1), dz / (dist || 1), shell ? 3 : 0.6, s.type, 'torso', (s.power ?? s.dmg) * 0.4 * fall, true));
+    att(s.owner, s.wid, () => hitMech(o, s.dmg * 0.4 * fall, dx / (dist || 1), dz / (dist || 1), shell ? 3 : 0.6, s.type, blastPart(s, o), (s.power ?? s.dmg) * 0.4 * fall, true));
   }
 }
 
@@ -602,18 +652,45 @@ export function ghostShot(wid, team, x, y, z, dx, dz, speed, life, mine) {
   shots.push({ kind: 'bullet', ghost: true, g, wid, team, x, y, z, dx, dz, speed, life, heavy: d.heavy, trail: d.trail });
   muzzleFx(x, y, z, dx, dz, mzStyle(d), d.shotHex ?? (beam ? DMG_TYPES.energy.hex : d.heavy ? 0xffc060 : enemy ? 0xff6040 : 0xffd070));
 }
+// 照模型：先用「最遠伸到多遠」的圓粗篩，再一塊一塊比。dy = 每格上升多少；t 是水平距離
+//   剛射出的第一步往後多看 FRESH 格：貼身時槍口已經伸進（或穿過）對方身體，不這樣會打不到
+const FRESH = 0.9;
+function sweepParts(o, s, dx, dy, dz, t0, t1, pad) {
+  const ox = o.x - s.x, oz = o.z - s.z, t = ox * dx + oz * dz, R0 = hitR(o);
+  if (t < t0 - R0 || t > t1 + R0) return null;
+  const px = ox - dx * t, pz = oz - dz * t;
+  if (px * px + pz * pz > R0 * R0) return null;
+  const q = rayParts(o, s.x, s.y, s.z, dx, dy, dz, t0, t1, pad);
+  return q && q.t < t1 ? q : null;
+}
+// 往下斜的線多遠會碰到地面
+const toGround = (y, sl, max) => sl < 0 ? Math.max(0, Math.min(max, (0.03 - y) / sl)) : max;
+// 打到建築的高度：不超過那棟的屋頂（高度只用在機體，建築不管多高都擋子彈）
+function wallY(x, y, z, dx, dz) { const top = buildingTop(x + dx * 0.05, z + dz * 0.05); return Math.max(0.1, top ? Math.min(y, top - 0.1) : y); }
 function stepBullet(s, i, dt) {
-  const step = s.speed * dt;
-  s.life -= dt;
-  let hit = null, ht = step;
+  const step = s.speed * dt, dy = s.dy ?? 0, t0 = s.fresh ? -FRESH : 0;
+  s.life -= dt; s.fresh = false;
+  let hit = null, ht = step, struck = null;
   for (const m of mechs) {
     if (!m.alive || m.drop || m.team === s.team) continue;
+    if (!s.ghost && geo(m)) {
+      const q = sweepParts(m, s, s.dx, dy, s.dz, t0, ht);
+      if (q) { ht = q.t; hit = m; struck = q.part; }
+      continue;
+    }
     const ox = m.x - s.x, oz = m.z - s.z, t = ox * s.dx + oz * s.dz;
     if (t < -m.r || t > step + m.r) continue;
     const px = ox - s.dx * t, pz = oz - s.dz * t;
     if (px * px + pz * pz > m.r * m.r) continue;
     const tt = Math.max(0, t - Math.sqrt(m.r * m.r - px * px - pz * pz));
-    if (tt < ht) { ht = tt; hit = m; }
+    if (tt < ht) { ht = tt; hit = m; struck = null; }
+  }
+  ht = Math.max(0, ht);
+  // 往下飛的打到地面（懸空的格子沒有地面，繼續飛）
+  let ground = false;
+  if (dy < 0) {
+    const tg = toGround(s.y, dy, Infinity);
+    if (tg < ht && tileAt(tileC(s.x + s.dx * tg), tileR(s.z + s.dz * tg)) !== 'v') { ht = tg; hit = null; ground = true; }
   }
   const wall = rayBlock(s.x, s.z, s.dx, s.dz, ht);
   if (s.ghost) {   // 純外觀：碰到就消失（火花由伺服器的命中事件畫，這裡只在撞牆時補一點）
@@ -626,7 +703,7 @@ function stepBullet(s, i, dt) {
   }
   if (s.trail) for (let k = 0; k < 3; k++) spawnPuff({ x: s.x + s.dx * ht * k / 3, y: s.y, z: s.z + s.dz * ht * k / 3, life: 0.35, s: 0.07, c0: 0xc8c8c8, c1: 0x6a6a6a, drag: 0 });
   if (wall < ht) {
-    s.x += s.dx * wall; s.z += s.dz * wall;
+    s.x += s.dx * wall; s.z += s.dz * wall; s.y = wallY(s.x, s.y + dy * wall, s.z, s.dx, s.dz);
     hitSparks(s.x, s.y, s.z, -s.dx, -s.dz, s.heavy ? 1.6 : 0.6);
     if (s.splash) blast(s, s.x, s.y, s.z, null);          // 加農砲：打到牆也是一團爆風
     else if (s.heavy) blastBuildings(s.x, s.y, s.z, s.dmg * 1.5, 0.7);
@@ -635,9 +712,15 @@ function stepBullet(s, i, dt) {
     smoke(s.x, s.y, s.z, s.heavy ? 3 : 1, 0.7, 0x6a6c72);
     kill(i); return;
   }
-  s.x += s.dx * ht; s.z += s.dz * ht;
+  s.x += s.dx * ht; s.z += s.dz * ht; s.y += dy * ht;
+  if (ground) {
+    hitSparks(s.x, 0.05, s.z, -s.dx, -s.dz, s.heavy ? 1.2 : 0.3);
+    if (s.splash) blast(s, s.x, 0.3, s.z, null);
+    else if (Math.random() < 0.35) smoke(s.x, 0.1, s.z, 1, 0.5, 0x6a6458);
+    kill(i); return;
+  }
   if (hit) {
-    impact(s, hit, s.dx, s.dz, s.dmg);
+    impact(s, hit, s.dx, s.dz, s.dmg, undefined, struck);
     if (s.corrode && hit.alive && Math.random() < s.corrode) applyStatus(hit, 'corrode', { part: 'torso', stacks: 1 });   // 酸液機砲
     if (s.splash) blast(s, s.x, s.y, s.z, hit);
     else if (s.heavy) explosion(s.x, s.y, s.z, 0.32);
@@ -698,7 +781,7 @@ function stepMissile(s, i, dt) {
       if (direct) {
         // 從上面砸下來：容易打到頭和背部武器
         const roll = Math.random(), P = direct.parts;
-        const part = roll < 0.3 && !P.head.broken ? 'head' : roll < 0.55 && P.backL && !P.backL.broken ? 'backL' : roll < 0.8 && P.backR && !P.backR.broken ? 'backR' : 'torso';
+        const part = geo(direct) ? samplePartTop(direct) : roll < 0.3 && !P.head.broken ? 'head' : roll < 0.55 && P.backL && !P.backL.broken ? 'backL' : roll < 0.8 && P.backR && !P.backR.broken ? 'backR' : 'torso';
         impact(s, direct, 0, 1, s.dmg, part);
       }
       blast(s, s.x, Math.max(0.3, s.y), s.z, direct);
@@ -733,7 +816,7 @@ function stepMissile(s, i, dt) {
     }
     s.x += dx * step; s.z += dz * step;
     trail(s);
-    if (hit) { impact(s, hit, dx, dz, s.dmg); blast(s, s.x, s.y, s.z, hit); kill(i); return; }
+    if (hit) { impact(s, hit, dx, dz, s.dmg, undefined, partOf(hit, dx, dz, d.hit)); blast(s, s.x, s.y, s.z, hit); kill(i); return; }
     if (isBlock(s.x, s.z) && !isBuilding(s.x, s.z)) wallMark(wallFace(s.x, s.z, dx, dz), s.y, 0.9);   // 炸在打不壞的牆上：燻黑一大片
     if (isBlock(s.x, s.z) || s.life <= 0) { blast(s, s.x, s.y, s.z, null); kill(i); return; }
   }

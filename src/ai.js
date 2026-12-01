@@ -13,7 +13,7 @@ import { G, HEADLESS, VOID, addMat, addTrauma, angleDiff, scene } from './core.j
 import { isBlock, isSolid, randomOpenSpot, rayBlock, rayWalk, tileAt, tileC, tileR } from './arena.js';
 import { headStats } from './sensors.js';
 import { BOOST_DV, BOOST_PUSH, BOOST_TIME, ENEMY_COLORS, activeSlot, boostDirOf, boostKOf, legK, damagePart, facing, hitMech, makeMech, muzzleOf, mechs, removeMech, slotBroken, stagger, wantsLock } from './mech.js';
-import { LOB_G, NAPALM_T, SHOT_TUNE, makeGuns, shots } from './weapons.js';
+import { LOB_G, aimLine, NAPALM_T, SHOT_TUNE, makeGuns, shots } from './weapons.js';
 import { applyFrame, beginFrame, ctrlOf, qBoost, qGuns, qReady, remoteFrame } from './control.js';
 import { BAL, ENEMY_PRESETS, SLOTS, WEAPONS, fcsOn } from './parts.js';
 import { burst, explosion, hitSparks, makeLaser, setLaser, shatterSmall, smoke, sparks } from './fx.js';
@@ -472,9 +472,9 @@ export function updateEnemy(e, dt, player) {
   if (e.siegeAt && !(canShoot && dist < 22)) { ind = siegeFire(e, trig, dt); laserSlot = null; }
   qGuns(e, trig, locks, ind ?? blindAt ?? { x: player.x, z: player.z });   // 盲射：拋射武器落在最後看到的位置附近
   if (laserSlot) {
-    const mz = muzzleOf(e, laserSlot), f = facing(e);
-    const len = Math.min(rayBlock(mz.x, mz.z, f.x, f.z, 30), dist);
-    setLaser(e.laser, mz.x, mz.z, f.x, f.z, len, mz.y, 0.3 + A.snipeT * 0.8, 0.04 + A.snipeT * 0.05);
+    const mz = muzzleOf(e, laserSlot), L = aimLine(e, mz, null, e.guns[laserSlot]?.def.hit);   // 警示線 = 子彈真正會走的線
+    const len = Math.min(rayBlock(mz.x, mz.z, L.dx, L.dz, 30), dist);
+    setLaser(e.laser, mz.x, mz.z, L.dx, L.dz, len, mz.y, 0.3 + A.snipeT * 0.8, 0.04 + A.snipeT * 0.05, L.sl);
   } else e.laser.g.visible = false;
 }
 

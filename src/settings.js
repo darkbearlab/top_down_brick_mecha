@@ -10,6 +10,7 @@ import { setHeightFogOn, setSurface } from './fog.js';
 import { setPerfPanel } from './perf.js';
 import { padCfg, setPadLayout } from './input.js';
 import { setViewMode, setViewSens, setViewSmooth, view } from './camview.js';
+import { BAL } from './parts.js';
 
 const KEY = 'brickmecha.gfx';
 // 每一項：選項（值、顯示文字）、說明（花在哪）
@@ -34,6 +35,11 @@ const S = { ...PRESETS.high.v, perf: false };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) ?? {}); } catch { /* 讀不到就用預設 */ }
 S.dio = dioramaOn();
 const save = () => { try { const { dio, ...rest } = S; localStorage.setItem(KEY, JSON.stringify(rest)); } catch { /* 存不了就算了 */ } };
+
+// 戰鬥規則（存在 brickmecha.rules）：直接改 parts.js 的 BAL，馬上生效；線上模式的規則是伺服器的，不受影響
+const RULES_KEY = 'brickmecha.rules';
+try { const r = JSON.parse(localStorage.getItem(RULES_KEY)) ?? {}; for (const k of ['geoHit', 'halfKill']) if (typeof r[k] === 'boolean') BAL[k] = r[k]; } catch { /* 用預設 */ }
+function setRule(k, v) { BAL[k] = v; try { localStorage.setItem(RULES_KEY, JSON.stringify({ geoHit: BAL.geoHit, halfKill: BAL.halfKill })); } catch { /* 存不了就算了 */ } }
 
 let shadowNow = -1;
 function apply(k) {
@@ -98,6 +104,10 @@ function render() {
   row('鏡頭', view.mode === 'turn' ? '滑鼠鎖住：左右轉鏡頭和上半身、上下調瞄準遠近；WASD 照畫面方向走。點一下畫面開始、Esc 暫停並放開滑鼠' : '鏡頭固定朝北，游標指哪打哪', [['fixed', '固定'], ['turn', '滑鼠轉向']], view.mode, v => setViewMode(v));
   if (view.mode === 'turn') row('轉向靈敏度', '', [[0.6, '低'], [1, '中'], [1.5, '高'], [2.2, '很高']], view.sens, v => setViewSens(v));
   if (view.mode === 'turn') row('鏡頭緩衝', '鏡頭追上半身時起步和停下都放慢；越高越穩、越有重量感，但反應越慢', [[0, '低'], [1, '中'], [2, '高']], view.smooth, v => setViewSmooth(v));
+  const sep4 = document.createElement('div'); sep4.className = 'ssep'; body.appendChild(sep4);
+  row('命中判定', BAL.geoHit ? '照模型：打中哪裡就是哪裡，想打不同部位就換武器（狙擊 / 光束打軀幹、霰彈灑很開、垂直飛彈打頭和背部、火焰 / 燒夷彈打腳）' : '舊判定：整台一個圓，部位照攻擊方向的機率抽', [[true, '照模型'], [false, '舊判定']], BAL.geoHit, v => setRule('geoHit', v));
+  row('總耐久過半擊毀', '所有部位的耐久加起來只剩一半就擊毀，不管軀幹還剩多少（敵我都算；雜魚只有一條血不影響）。戰鬥中打開時已經低於一半的，再被打中一下就會擊毀', [[true, '開'], [false, '關']], BAL.halfKill, v => setRule('halfKill', v));
+  const sep5 = document.createElement('div'); sep5.className = 'ssep'; body.appendChild(sep5);
   row('手把按鍵配置', padCfg.layout === 'nintendo' ? 'A（確認 / 互動）在右、B（取消）在下；Y 在左 = 切左邊武器、X 在上 = 切右邊' : 'A（確認 / 互動）在下、B（取消）在右；X 在左 = 切左邊武器、Y 在上 = 切右邊', [['xbox', 'Xbox'], ['nintendo', '任天堂']], padCfg.layout, v => setPadLayout(v));
 }
 export const settingsOpen = () => !root.classList.contains('hidden');

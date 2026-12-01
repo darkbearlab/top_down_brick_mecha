@@ -8,6 +8,7 @@
 // 推進衝刺：直接給一段速度，不受抓地力限制
 // 部位：頭、軀幹、左臂、右臂、左背、右背、腳，各自有血量和裝甲種類
 import * as THREE from 'three';
+import { hasBoxes, samplePart } from './hitbox.js';
 import { G, HEADLESS, addMat, addTrauma, angleDiff, approachAngle, scene } from './core.js';
 import { collideBlocks, surfaceAt } from './arena.js';
 import { animMech } from './anim.js';
@@ -93,6 +94,10 @@ export function toWorld(m, [lx, ly, lz]) {
   const s = Math.sin(m.torsoYaw), c = Math.cos(m.torsoYaw), k = m.k ?? 1;
   return { x: m.x + (lx * c + lz * s) * k, y: (m.model.hipY + ly) * k + (m.flyH ?? 0), z: m.z + (-lx * s + lz * c) * k };
 }
+// 總耐久：所有部位的耐久加起來剩幾成（halfKill：剩一半就擊毀）
+export const HALF = 0.5;
+export function totalHp(m) { let a = 0, b = 0; for (const k in m.parts) { a += Math.max(0, m.parts[k].hp); b += m.parts[k].max; } return b ? a / b : 0; }
+export const halfRule = m => BAL.halfKill && !m.grunt && !m.bug && !m.swarm && !m.noRepair && !m.mirror;   // noRepair = 據點戰的大本營；mirror = 線上的鏡像（生死聽伺服器的）
 export const slotBroken = (m, slot) => !m.parts[slot] || m.parts[slot].broken;
 // 背部武器架上肩膀時往上、往前移的量（方塊單位 1/16）
 const READY_OFF = [0, 3 / 16, 7 / 16];
@@ -351,7 +356,7 @@ function lanceHit(m) {
     const closing = Math.max(0, C.v - (o.vx * C.dx + o.vz * C.dz));
     const dmg = Math.min(d.dmgMax, closing * d.dmgK) * (m.dmgMul ?? 1) * lanceMassK(m);   // 重的撞起來痛
     log('charge', { m: m.id, phase: 'hit', tgt: o.id, speed: Math.round(closing * 10) / 10 });
-    att(m, 'lance', () => hitMech(o, dmg, C.dx, C.dz, d.kb, 'kinetic', null, closing * d.dmgK));
+    att(m, 'lance', () => hitMech(o, dmg, C.dx, C.dz, d.kb, 'kinetic', null, closing * d.dmgK, false, BAL.geoHit && hasBoxes(o) ? samplePart(o, C.dx, C.dz, d.hit) : null));
     const hx = m.x + C.dx * (m.r + 0.3), hz = m.z + C.dz * (m.r + 0.3);
     hitSparks(hx, 1.1, hz, -C.dx, -C.dz, 3);
     explosion(hx, 1.1, hz, 0.35);
@@ -413,7 +418,8 @@ function pickPart(m, dir, right) {
 // 衝量照重量（BAL.massImpulse）：總重 30 = ×1；輕的被推得遠、重的推不太動；懸浮沒有抓地再 ×1.3；最多 ×1.4（後座把自己推去撞牆不會超過撞擊速度）
 export const impulseK = m => !BAL.massImpulse || !m.spec?.total ? 1 : Math.max(0.6, Math.min(1.4, 30 / (m.spec.mass ?? m.spec.total) * (m.spec.legs.type === 'hover' ? 1.3 : 1)));
 const lanceMassK = m => BAL.massImpulse ? Math.max(0.7, Math.min(1.4, (m.spec.mass ?? m.spec.total) / 30)) : 1;   // 騎槍：重的撞起來痛，撞牆也痛
-export function hitMech(m, dmg, dx, dz, kb = 0, type = 'kinetic', forced = null, power = dmg, splash = false) {
+// struck：照模型判定打中的部位（BAL.geoHit）；跟 forced 不一樣，軀幹的方向倍率、弱點標定、核心都照算。沒給就從攻擊方向抽一條射線
+export function hitMech(m, dmg, dx, dz, kb = 0, type = 'kinetic', forced = null, power = dmg, splash = false, struck = null) {
   kb *= impulseK(m);
   if (!m.alive) return null;
   if (CL.who && CL.who !== m) m.lastHitBy = CL.who;   // 最後打中它的（combatlog.js att）
@@ -454,7 +460,8 @@ export function hitMech(m, dmg, dx, dz, kb = 0, type = 'kinetic', forced = null,
   const ah = BAL.hullFacing ? Math.abs(angleDiff(hull, Math.atan2(fromX, fromZ))) : a;
   const hdir = ah < 0.7 ? 'front' : ah < 2.27 ? 'side' : 'rear';
   // 雜魚機整台算同一個部位
-  let part = m.grunt ? 'torso' : forced ?? pickPart(m, dir, right);
+  let part = m.grunt ? 'torso' : forced ?? (BAL.geoHit && hasBoxes(m) ? struck ?? samplePart(m, dx, dz) : pickPart(m, dir, right));
+  if (!forced && (!m.parts[part] || m.parts[part].broken)) part = 'torso';   // 打壞的腳還在（拖著）：傷害算在軀幹
   // 弱點標定：被標記的機體，大多打到軀幹以外還沒壞的部位
   if (!m.grunt && !forced && hasStatus(m, 'mark') && Math.random() < 0.75) {
     const opts = Object.keys(m.parts).filter(k => k !== 'torso' && !m.parts[k].broken);
@@ -653,13 +660,20 @@ export function damagePart(m, name, dmg, dx = 0, dz = 0) {
   if (p.broken && name !== 'torso') return;
   if (CL.on) log('dmg', { tgt: m.id, part: name, amt: Math.round(Math.min(dmg, p.hp) * 10) / 10, ...srcOf() });
   p.hp -= dmg;
-  if (p.hp > 0) { syncWear(m, name, dx, dz); return; }
+  if (p.hp > 0) { syncWear(m, name, dx, dz); checkHalf(m, dx, dz); return; }
   p.hp = 0;
   if (name === 'torso') { if (CL.on) log('kill', { tgt: m.id, ...srcOf() }); destroyMech(m, dx, dz); return; }
   if (p.broken) return;
   p.broken = true;
   if (CL.on) log('break', { tgt: m.id, part: name, ...srcOf() });
   breakPart(m, name, dx, dz);
+  checkHalf(m, dx, dz);
+}
+// 總耐久過半擊毀（BAL.halfKill）：所有部位加起來只剩一半 → 整台擊毀（演出跟軀幹被打爆一樣）
+function checkHalf(m, dx, dz) {
+  if (!m.alive || !halfRule(m) || totalHp(m) > HALF) return;
+  if (CL.on) log('kill', { tgt: m.id, half: true, ...srcOf() });
+  destroyMech(m, dx, dz);
 }
 
 const tmpV = new THREE.Vector3();

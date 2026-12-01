@@ -124,11 +124,13 @@ export function makeLaser(color, coreColor = 0xffffff) {   // coreColor：中間
   scene.add(g);
   return { g, core, glow, dot };
 }
-export function setLaser(L, ox, oz, dx, dz, len, y, alpha, w) {
+// len = 水平長度；slope = 每往前一格上升多少（照模型判定時，瞄準線會往目標的高度斜過去）
+export function setLaser(L, ox, oz, dx, dz, len, y, alpha, w, slope = 0) {
   if (HEADLESS) return;
   L.g.visible = true;
-  L.g.position.set(ox + dx * len / 2, y, oz + dz * len / 2);
-  L.g.rotation.set(0, Math.atan2(dx, dz), 0);
+  L.g.position.set(ox + dx * len / 2, y + slope * len / 2, oz + dz * len / 2);
+  L.g.rotation.set(-Math.atan(slope), Math.atan2(dx, dz), 0, 'YXZ');
+  len *= Math.hypot(1, slope);
   L.core.scale.set(w * 0.35, w * 0.35, len);
   L.glow.scale.set(w, w, len);
   L.dot.position.set(0, 0, len / 2);
