@@ -24,7 +24,7 @@ const { ARENA_LAYOUT, resetBuildings, setLayout, updateBuildings } = await impor
 const { collideMechs, driveMech, mechs, removeMech } = await import('../../src/mech.js');
 const { clearShots, updateShots } = await import('../../src/weapons.js');
 const { AI, DIFFS, enemies, spawnEnemy, stepMech, updateEnemy } = await import('../../src/ai.js');
-const { ARMORS, CORES, ELITES, ENEMY_PRESETS, GRUNTS, GRUNTS_LOW, HEADS, LEGS, SQUADS, WEAPONS, gruntOf } = await import('../../src/parts.js');
+const { ARMORS, ARMS, CORES, ELITES, ENEMY_PRESETS, GRUNTS, GRUNTS_LOW, HEADS, LEGS, SQUADS, WEAPONS, gruntOf } = await import('../../src/parts.js');
 const { updateStatus } = await import('../../src/status.js');
 const { clearWrecks, updateWrecks } = await import('../../src/wreck.js');
 const { updateParticles } = await import('../../src/fx.js');
@@ -48,6 +48,7 @@ const presetOf = s => {
     const L = JSON.parse(readFileSync(s, 'utf8'));
     const bad = [];
     if (!HEADS[L.head]) bad.push(`head ${L.head}`); if (!CORES[L.core]) bad.push(`core ${L.core}`); if (!LEGS[L.legs]) bad.push(`legs ${L.legs}`);
+    for (const k of ['limbL', 'limbR']) if (L[k] != null && !ARMS[L[k]]) bad.push(`${k} ${L[k]}`);
     for (const k of ['armL', 'armR', 'backL', 'backR']) { const w = L[k]; if (w == null) continue; const W = WEAPONS[w]; if (!W || W.low || W.mount !== k.slice(0, -1)) bad.push(`${k} ${w}`); }
     for (const k of ['head', 'torso', 'arms', 'legs']) if (!ARMORS[L.armor?.[k]]) bad.push(`armor.${k} ${L.armor?.[k]}`);
     if (bad.length) throw new Error(`配裝檔 ${s} 不合法：${bad.join('、')}`);

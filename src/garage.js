@@ -2,7 +2,7 @@
 // G 開關；左邊選要換哪個部位，中間列出可以用的零件和數值，右邊是整台機體的數值與負重
 // 改了馬上換到場上的機體上看得到；配裝存在瀏覽器裡
 // 晶片 ×2、主動裝置 ×1：整備只能選基礎款（其他的在遠征裡撿，關卡之間重組時換上）
-import { ARMORS, ARMOR_PARTS, CORES, DMG_TYPES, EFFECT, HEADS, HP_MUL, LEGS, SLOTS, SLOT_KEYS, SLOT_NAMES, WEAPONS, computeSpec, fireTime, saveLoadout } from './parts.js';
+import { ARMORS, ARMOR_PARTS, ARMS, CORES, DMG_TYPES, EFFECT, HEADS, HP_MUL, LEGS, SLOTS, SLOT_KEYS, SLOT_NAMES, WEAPONS, computeSpec, fireTime, limbOf, saveLoadout } from './parts.js';
 import { sfx } from './audio.js';
 import { BASIC_CHIPS, BASIC_DEVICES, CHIPS, DEVICES } from './tech.js';
 
@@ -11,7 +11,7 @@ let lo = null, onChange = null, cat = 'head';
 export const garage = { open: false };
 
 const CATS = [
-  ['head', '頭部'], ['core', '軀幹'], ['legs', '腳部'],
+  ['head', '頭部'], ['core', '軀幹'], ['limbL', '左手臂'], ['limbR', '右手臂'], ['legs', '腳部'],
   ...SLOTS.map(s => [s, `${SLOT_NAMES[s]}（${SLOT_KEYS[s]}）`]),
   ...Object.keys(ARMOR_PARTS).map(k => ['armor.' + k, `裝甲・${ARMOR_PARTS[k]}`]),
   ['chip0', '晶片 1（頭部）'], ['chip1', '晶片 2（軀幹）'], ['device', '主動裝置（R / 中鍵）'],
@@ -27,6 +27,7 @@ function currentName(key) {
   if (key === 'head') return HEADS[lo.head].name;
   if (key === 'core') return CORES[lo.core].name;
   if (key === 'legs') return LEGS[lo.legs].name;
+  if (key.startsWith('limb')) return ARMS[lo[key]].name;
   return lo[key] ? WEAPONS[lo[key]].name : '（空）';
 }
 
@@ -45,7 +46,9 @@ function options(key) {
   if (key === 'head') return Object.entries(HEADS).map(([id, H]) => ({ id, name: H.name,
     html: `鎖定 ${H.lockCount} 台・${H.lockTime}s・${H.lockRange} 格・角度 ${H.lockArc}°${H.radarLock ? '・遠距敵情' : ''}${H.intel ? '・敵情' : ''}<br>耐久 ${Math.round(H.hp * HP_MUL)}・重 ${H.weight}` }));
   if (key === 'core') return Object.entries(CORES).map(([id, C]) => ({ id, name: C.name,
-    html: `耐久 ${Math.round(C.hp * HP_MUL)}・轉速 ${C.turn}<br>手臂負重 ${C.armLoad}・背部負重 ${C.backLoad}・重 ${C.weight}` }));
+    html: `耐久 ${Math.round(C.hp * HP_MUL)}・轉速 ${C.turn}<br>背部負重 ${C.backLoad}・重 ${C.weight}` }));
+  if (key.startsWith('limb')) return Object.entries(ARMS).map(([id, A]) => ({ id, name: A.name,
+    html: `耐久 ${Math.round(A.hp * HP_MUL)}・重 ${A.weight}<br>武器負重 ${A.load}（兩手加起來算）` }));
   if (key === 'legs') return Object.entries(LEGS).map(([id, L]) => ({ id, name: L.name,
     html: `極速 ${L.vmax}・加速 ${L.acc}・轉向 ${L.legTurn}<br>負重 ${L.maxLoad}・衝刺 ×${L.boost}・失衡門檻 ${L.stagger === Infinity ? '不會失衡' : L.stagger}・耐久 ${Math.round(L.hp * HP_MUL)}${L.type === 'tread' ? '<br>只能前後開＋旋轉' : L.type === 'hover' ? '<br>到處都滑、不怕泥地' : ''}` }));
   const mount = key.startsWith('arm') ? 'arm' : 'back';
@@ -77,7 +80,7 @@ function render() {
   $('gOpts').innerHTML = options(cat).map(o => `<button class="${o.id === cur ? 'on' : ''}${o.locked ? ' locked' : ''}" data-id="${o.id ?? ''}" ${o.locked ? 'disabled' : ''}><b>${o.name}</b><small>${o.html}</small></button>`).join('');
   $('gStats').innerHTML =
     bar('總重量 / 腳部負重', S.total, S.legs.maxLoad, S.loadK > 1) +
-    bar('手臂負重', S.armW, S.core.armLoad, S.armOver) +
+    bar('手臂負重', S.armW, S.armLoad, S.armOver) +
     bar('背部負重', S.backW, S.core.backLoad, S.backOver) +
     `<div class="line">極速 <b>${S.vmax.toFixed(1)}</b>　加速 <b>${S.acc.toFixed(1)}</b>　衝刺 <b>×${S.boost.toFixed(2)}</b></div>` +
     `<div class="line">上半身轉速 <b>${S.turn.toFixed(1)}</b>　下半身轉速 <b>${S.legTurn.toFixed(1)}</b></div>` +
@@ -93,6 +96,7 @@ export function openGarage(loadout, cb) {
   lo = loadout; onChange = cb;
   if (!Array.isArray(lo.chips)) lo.chips = [null, null];
   if (lo.device === undefined) lo.device = null;
+  for (const s of ['L', 'R']) lo['limb' + s] = limbOf(lo, s);
   garage.open = true;
   $('garage').classList.remove('hidden');
   render();

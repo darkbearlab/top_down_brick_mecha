@@ -43,13 +43,22 @@ export const HEADS = {
 };
 // 軀幹：halfW = 半寬、top = 頂部高度（放頭）；手臂接在 ±(halfW + 3)，背部掛點在 ±(halfW - 2)
 export const CORES = {
-  std: { name: '標準軀幹', hp: 240, armLoad: 10, backLoad: 14, turn: 5.0, weight: 10, halfW: 6, top: 12,
+  std: { name: '標準軀幹', hp: 240, backLoad: 14, turn: 5.0, weight: 7, halfW: 6, top: 12,
     model: [[-5, 1, -4, 10, 5, 8, 'f'], [-6, 6, -5, 12, 6, 10, 'a'], [-4, 7, 5, 8, 4, 1, 'a'], [-2, 9, 6, 4, 1, 1, 'g'], [-5, 5, -7, 4, 6, 2, 'f'], [1, 5, -7, 4, 6, 2, 'f'], [-6, 11, -2, 12, 1, 4, 't']] },
-  light: { name: '輕量軀幹', hp: 190, armLoad: 8, backLoad: 9, turn: 6.5, weight: 7, halfW: 5, top: 11,
+  light: { name: '輕量軀幹', hp: 190, backLoad: 9, turn: 6.5, weight: 5, halfW: 5, top: 11,
     model: [[-4, 1, -3, 8, 5, 7, 'f'], [-5, 6, -4, 10, 5, 8, 'a'], [-2, 8, 4, 4, 1, 1, 'g'], [-3, 5, -6, 6, 5, 2, 'f'], [-5, 10, -1, 10, 1, 3, 't']] },
-  heavy: { name: '重裝軀幹', hp: 320, armLoad: 13, backLoad: 20, turn: 3.6, weight: 15, halfW: 8, top: 13,
+  heavy: { name: '重裝軀幹', hp: 320, backLoad: 20, turn: 3.6, weight: 10, halfW: 8, top: 13,
     model: [[-7, 1, -5, 14, 5, 10, 'f'], [-8, 6, -6, 16, 7, 12, 'a'], [-6, 7, 6, 12, 5, 1, 'a'], [-3, 10, 7, 6, 1, 1, 'g'], [-7, 5, -8, 5, 7, 2, 'f'], [2, 5, -8, 5, 7, 2, 'f'], [-8, 12, -3, 16, 1, 5, 't']] },
 };
+// 手臂（2026-12-01 從軀幹拆出來，左右手各自選）：hp 耐久（×HP_MUL = 97 / 123 / 164）、load 這隻手撐得住多重的武器（兩手加起來算）、weight
+//   數字跟拆開前同級的軀幹一樣：耐久 = 軀幹 × 0.38；軀幹原本的手臂負重和一部分重量移過來（同級軀幹 + 兩隻同級手臂 = 拆開前的總重和負重）
+//   配裝的 limbL / limbR；沒寫（現成的敵人、舊配裝）= 跟軀幹同級（limbOf）。注意配裝的 armL / armR 是「手上的武器」
+export const ARMS = {
+  std: { name: '標準手臂', hp: 91.2, load: 5, weight: 1.5 },
+  light: { name: '輕量手臂', hp: 72.2, load: 4, weight: 1 },
+  heavy: { name: '重裝手臂', hp: 121.6, load: 6.5, weight: 2.5 },
+};
+export const limbOf = (lo, side) => ARMS[lo['limb' + side]] ? lo['limb' + side] : ARMS[lo.core] ? lo.core : 'std';
 // 腳：hipY = 髖部高度（上半身架在這）
 export const LEGS = {
   // stagger：單發傷害到這個值就失衡（履帶不會失衡）
@@ -373,7 +382,7 @@ export const SLOT_KEYS = { armL: '左鍵', armR: '右鍵', backL: 'Q 切換', ba
 export const ARMOR_PARTS = { head: '頭部', torso: '軀幹', arms: '手臂', legs: '腳部' };
 
 export const DEFAULT_LOADOUT = {
-  head: 'std', core: 'std', legs: 'biped',
+  head: 'std', core: 'std', limbL: 'std', limbR: 'std', legs: 'biped',
   armL: 'mg', armR: 'beam', backL: 'missile', backR: 'cannon',
   armor: { head: 'composite', torso: 'composite', arms: 'composite', legs: 'composite' },
 };
@@ -572,24 +581,24 @@ export function randomLoadout() {
 // ---------- 由零件算出整台機體的數值 ----------
 // 超重不禁止，只是變慢：總重超過腳的負重 → 極速、加速下降；手臂超重 → 上半身轉速、命中下降；背部超重 → 能量回復變慢
 export function computeSpec(lo, noMass = false) {   // noMass：雜魚不吃重量進機動（只帶 1～2 把武器，負重比和總重都很小，會全部吃到上限而變快）
-  const head = HEADS[lo.head], core = CORES[lo.core], legs = LEGS[lo.legs];
+  const head = HEADS[lo.head], core = CORES[lo.core], legs = LEGS[lo.legs], limbL = ARMS[limbOf(lo, 'L')], limbR = ARMS[limbOf(lo, 'R')];
   const w = id => id ? WEAPONS[id].weight : 0;
   const armW = w(lo.armL) + w(lo.armR), backW = w(lo.backL) + w(lo.backR);
-  const total = head.weight + core.weight + armW + backW + techWeight(lo);
+  const total = head.weight + core.weight + limbL.weight + limbR.weight + armW + backW + techWeight(lo), armLoad = limbL.load + limbR.load;
   const loadK = total / legs.maxLoad;
   const moveK = loadK > 1 ? Math.max(0.5, 1 - (loadK - 1) * 1.6) : 1;
-  const armOver = armW > core.armLoad, backOver = backW > core.backLoad;
+  const armOver = armW > armLoad, backOver = backW > core.backLoad;
   // 重量進機動（BAL.massMove）：負重比 0.75（平均）、總重 30、上半身武器 18（預設機平均）是基準，不變
   //   極速加成最多 +8%（不然負重上限很大的履帶重機反而變快）、減速到 −15%
   const cl = (v, a, b) => Math.max(a, Math.min(b, v)), MM = BAL.massMove && !noMass;
   const vk = MM ? cl(1 + 0.45 * (0.75 - loadK), 0.85, 1.08) : 1, ik = MM ? cl(Math.sqrt(30 / total), 0.78, 1.25) : 1, tk = MM ? cl(Math.sqrt(24 / (armW + backW + 6)), 0.8, 1.15) : 1;
   return {
-    head, core, legs, armW, backW, total, loadK, moveK, armOver, backOver,
+    head, core, legs, limbL, limbR, armW, armLoad, backW, total, loadK, moveK, armOver, backOver,
     vmax: legs.vmax * moveK * vk, acc: legs.acc * moveK * ik, legTurn: legs.legTurn * (loadK > 1 ? 0.8 : 1) * ik,
     turn: core.turn * (armOver ? 0.7 : 1) * [lo.armL, lo.armR].reduce((k, id) => k * (id ? WEAPONS[id].turnMul ?? 1 : 1), 1) * tk, spreadMul: armOver ? 1.6 : 1,
     regen: backOver ? 0.6 : 1, boost: legs.boost * (loadK > 1 ? 0.8 : 1) * ik,
     // 整體耐久 ×HP_MUL（節奏放慢、多打幾輪）；背部武器的掛架也有自己的耐久
-    hp: { head: head.hp * HP_MUL, torso: core.hp * HP_MUL, armL: Math.round(core.hp * 0.38 * HP_MUL), armR: Math.round(core.hp * 0.38 * HP_MUL), backL: 70 * HP_MUL * (WEAPONS[lo.backL]?.kind === 'module' ? 0.7 : 1), backR: 70 * HP_MUL * (WEAPONS[lo.backR]?.kind === 'module' ? 0.7 : 1), legs: legs.hp * HP_MUL },
+    hp: { head: head.hp * HP_MUL, torso: core.hp * HP_MUL, armL: Math.round(limbL.hp * HP_MUL), armR: Math.round(limbR.hp * HP_MUL), backL: 70 * HP_MUL * (WEAPONS[lo.backL]?.kind === 'module' ? 0.7 : 1), backR: 70 * HP_MUL * (WEAPONS[lo.backR]?.kind === 'module' ? 0.7 : 1), legs: legs.hp * HP_MUL },
   };
 }
 
@@ -602,6 +611,7 @@ export function loadLoadout() {
       for (const s of SLOTS) if (lo[s] && (!WEAPONS[lo[s]] || WEAPONS[lo[s]].low)) lo[s] = null;
       lo.chips = [0, 1].map(i => CHIPS[lo.chips?.[i]] ? lo.chips[i] : null);
       if (!DEVICES[lo.device]) lo.device = null;
+      for (const s of ['L', 'R']) lo['limb' + s] = limbOf(lo, s);   // 舊的存檔沒有手臂：補上跟軀幹同級的，之後換軀幹不會跟著變
       return lo;
     }
   } catch { /* 用預設 */ }
