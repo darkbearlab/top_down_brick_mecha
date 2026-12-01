@@ -14,7 +14,7 @@ import { collideBlocks, surfaceAt } from './arena.js';
 import { animMech } from './anim.js';
 import { RAMP, burnAt, burst, chipDebris, explosion, fire, flame, hitSparks, smoke, sparks, spawnGlow, spawnPuff, voxelBurst } from './fx.js';
 import { sfx } from './audio.js';
-import { BAL, CORES, EFFECT, HEADS, LEGS, WEAPONS, computeSpec } from './parts.js';
+import { armorOf, BAL, CORES, EFFECT, HEADS, LEGS, WEAPONS, computeSpec } from './parts.js';
 import { buildMechModel } from './model.js';
 import { CHIPS, DEVICES, hasChip } from './tech.js';
 import { isWreck, startDying, startWreck } from './wreck.js';
@@ -23,7 +23,6 @@ import { burnLegK, clearStatus, corrodeK, hasStatus, reduceStatus, setStatusHook
 import { CL, att, log, srcOf } from './combatlog.js';
 
 export const PART_NAMES = { head: '頭部', torso: '軀幹', armL: '左臂', armR: '右臂', backL: '左背', backR: '右背', legs: '腳部' };
-const ARMOR_OF = { head: 'head', torso: 'torso', armL: 'arms', armR: 'arms', backL: 'torso', backR: 'torso', legs: 'legs' };
 
 export const GRIP = 30, AIR_DRAG = 0.1;
 export const BOOST_COST = 30, BOOST_DV = 9, BOOST_TIME = 0.22, BOOST_PUSH = 18, BOOST_CD = 0.35, ENERGY_REGEN = 28, ENERGY_DELAY = 0.6;
@@ -69,7 +68,7 @@ export function makeMech({ team, colors, loadout, x = 0, z = 0, yaw = Math.PI, h
   const parts = {};
   for (const k in M.parts) {
     const max = (spec.hp[k] ?? 60) * hpMul;
-    parts[k] = { ...M.parts[k], hp: max, max, broken: false, flash: 0, smokeT: Math.random(), armor: loadout.armor[ARMOR_OF[k]] };
+    parts[k] = { ...M.parts[k], hp: max, max, broken: false, flash: 0, smokeT: Math.random(), armor: armorOf(loadout, k) };
   }
   const m = {
     team, colors, loadout, spec, model: M, parts, x, z, vx: 0, vz: 0, r: (loadout.legs === 'tread' ? 0.95 : 0.85) * k, k, grunt: !!grunt,
@@ -80,12 +79,22 @@ export function makeMech({ team, colors, loadout, x = 0, z = 0, yaw = Math.PI, h
     ready: { L: false, R: false }, deployT: { L: 0, R: 0 }, readyK: { L: 0, R: 0 },
     staggerT: 0, staggerMax: 0, staggerImm: 0, stagDir: { x: 0, z: 0 },
     chips: [...(loadout.chips ?? [])], device: DEVICES[loadout.device] ? { id: loadout.device, charges: DEVICES[loadout.device].charges ?? 0, cd: 0 } : null,
-    shield: shieldSlot ? { slot: shieldSlot, hp: WEAPONS[loadout[shieldSlot]].guard * (grunt ? 0.7 : 1) * hpMul, max: WEAPONS[loadout[shieldSlot]].guard * (grunt ? 0.7 : 1) * hpMul, armor: loadout.armor.arms } : null,
+    shield: shieldSlot ? { slot: shieldSlot, hp: WEAPONS[loadout[shieldSlot]].guard * (grunt ? 0.7 : 1) * hpMul, max: WEAPONS[loadout[shieldSlot]].guard * (grunt ? 0.7 : 1) * hpMul, armor: armorOf(loadout, shieldSlot) } : null,
   };
   if (m.chips.includes('lockPlus')) spec.head = { ...spec.head, lockCount: spec.head.lockCount + 1, lockArc: Math.round(spec.head.lockArc * 0.6) };   // 鎖定擴充
   m.id = ++MECH_ID;
   mechs.push(m);
+  // 帶著受損的零件出場（parts.js 的 cond）：直接套上去，不噴碎片、不算被打
+  for (const k in loadout.cond ?? {}) if (parts[k]) setPart(m, k, loadout.cond[k]);
   return m;
+}
+// 把部位設成剩幾成（0 = 壞掉；軀幹至少留 1 點）：外觀一起對上
+export function setPart(m, k, r) {
+  const p = m.parts[k];
+  if (!p) return;
+  if (r <= 0 && k !== 'torso') { p.hp = 0; p.broken = true; if (k === 'legs') p.mat.color.setHex(0x5a5048); else p.g.visible = false; return; }
+  p.hp = Math.max(1, Math.min(1, r) * p.max);
+  syncWear(m, k, 0, 0, true);
 }
 
 export const legK = m => m.parts.legs.broken ? 0.35 : 0.65 + 0.35 * m.parts.legs.hp / m.parts.legs.max;

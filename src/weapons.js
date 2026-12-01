@@ -39,6 +39,8 @@ export function makeGuns(lo) {
   const rack = ['backL', 'backR'].some(s => WEAPONS[lo[s]]?.module === 'ammo') ? WEAPONS.ammorack.ammoK : 1;   // 彈藥架：彈藥 ×1.5
   // ammo：總彈藥，打完就沒了；能量武器 Infinity
   for (const s of SLOTS) if (lo[s]) g[s] = { def: WEAPONS[lo[s]], cd: 0, ammo: WEAPONS[lo[s]].ammo ? Math.ceil(WEAPONS[lo[s]].ammo * rack) : Infinity, max: WEAPONS[lo[s]].ammo ? Math.ceil(WEAPONS[lo[s]].ammo * rack) : Infinity, base: WEAPONS[lo[s]].ammo ?? Infinity };
+  // 帶著剩下的彈藥出場（parts.js 的 ammo）
+  for (const s in lo.ammo ?? {}) if (g[s] && g[s].max !== Infinity) g[s].ammo = Math.max(0, Math.min(g[s].max, Math.round(lo.ammo[s])));
   return g;
 }
 

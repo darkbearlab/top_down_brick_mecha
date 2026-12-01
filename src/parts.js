@@ -58,6 +58,15 @@ export const ARMS = {
   light: { name: '輕量手臂', hp: 72.2, load: 4, weight: 1 },
   heavy: { name: '重裝手臂', hp: 121.6, load: 6.5, weight: 2.5 },
 };
+// ---------- 每個部位自己的狀態（2026-12-01）----------
+// 配裝可以照部位記（部位 = head / torso / legs / armL / armR / wpnL / wpnR（手上的武器）/ backL / backR）；沒寫的照舊：
+//   armor[部位]：這個部位的裝甲；沒寫 → 用那一組的（手臂和手上的武器 = arms、背部 = torso）
+//   skin[部位] = { accent, glow }：這個部位的顏色（撿來的零件保留原本那台的顏色）；沒寫 → 整台的顏色
+//   cond[部位]：耐久剩幾成（0～1，0 = 壞掉）；沒寫 → 全滿（軀幹至少留 1 點）
+//   ammo[掛點]：剩幾發（掛點 = armL / armR / backL / backR）；沒寫 → 全滿
+export const ARMOR_GROUP = { head: 'head', torso: 'torso', legs: 'legs', armL: 'arms', armR: 'arms', wpnL: 'arms', wpnR: 'arms', backL: 'torso', backR: 'torso' };
+export const armorOf = (lo, slot) => lo.armor[slot] ?? lo.armor[ARMOR_GROUP[slot]];
+export const skinOf = (lo, slot, team) => lo.skin?.[slot] ?? team;
 export const limbOf = (lo, side) => ARMS[lo['limb' + side]] ? lo['limb' + side] : ARMS[lo.core] ? lo.core : 'std';
 // 腳：hipY = 髖部高度（上半身架在這）
 export const LEGS = {

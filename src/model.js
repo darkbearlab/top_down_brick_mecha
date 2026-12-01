@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { offStream, voxelBody } from './voxbody.js';
 import { HEADLESS, addMat } from './core.js';
-import { ARMORS, CORES, DMG_TYPES, ELITES, GRUNTS, GRUNTS_LOW, HEADS, LEGS, WEAPONS } from './parts.js';
+import { armorOf, skinOf, ARMORS, CORES, DMG_TYPES, ELITES, GRUNTS, GRUNTS_LOW, HEADS, LEGS, WEAPONS } from './parts.js';
 import { SHAPES } from './shapes.js';
 
 export const V = 1 / 16;
@@ -170,7 +170,7 @@ const pv = ([x, y, z], sx = 1) => new THREE.Vector3(sx * x * V, y * V, z * V);
 //   方塊身體還是一隻腳一個（voxbody.js 的 segment），所以磨損、模擬器看到的跟沒切的時候一樣
 //   有自訂身體的（菁英、雜魚）不切（split = false）
 function buildLegs(lo, team, legsG, K, split) {
-  const P = pal(lo.armor.legs, team), L = LEGS[lo.legs];
+  const P = pal(lo.armor.legs, skinOf(lo, 'legs', team)), L = LEGS[lo.legs];
   const part = partGroup([], P, legsG, lo.armor.legs);
   const swing = [], rig = [];
   const pelvis = getShape(K.legs), leg = getShape(K.leg);
@@ -274,8 +274,8 @@ export function buildMechModel(lo, team) {
   const torsoS = getShape(K.torso), headS = getShape(K.head), armS = getShape(K.arm);
   const shell = k => CO[k] ? [fineBox(shellBox(CO[k].box))] : [];
   const carve = k => CO[k] ? [fineBox(CO[k].box)] : [];
-  parts.torso = partGroup([...shell('torso'), ...torsoS.boxes], pal(lo.armor.torso, team), torsoG, lo.armor.torso, carve('torso'));
-  parts.head = partGroup([...shell('head'), ...headS.boxes], pal(lo.armor.head, team), torsoG, lo.armor.head, carve('head'));
+  parts.torso = partGroup([...shell('torso'), ...torsoS.boxes], pal(lo.armor.torso, skinOf(lo, 'torso', team)), torsoG, lo.armor.torso, carve('torso'));
+  parts.head = partGroup([...shell('head'), ...headS.boxes], pal(lo.armor.head, skinOf(lo, 'head', team)), torsoG, lo.armor.head, carve('head'));
   for (const k of ['torso', 'head']) if (CO[k]) addCore(parts[k], CO[k].box, !!CO[k].crit, CO[k].gate);
   const hp = pointOf(torsoS, 'head') ?? [0, CORES[lo.core].top, 0];
   parts.head.g.position.set(hp[0] * V, hp[1] * V, hp[2] * V);
@@ -285,8 +285,8 @@ export function buildMechModel(lo, team) {
     const [mx, my, mz] = pointOf(torsoS, slot) ?? [0, 0, 0];
     const arm = slot.startsWith('arm');
     if (!arm && !W) continue;
-    const armorKey = arm ? lo.armor.arms : lo.armor.torso;
-    const P = pal(armorKey, team, W?.type);
+    const armorKey = armorOf(lo, slot);
+    const P = pal(armorKey, skinOf(lo, slot, team), W?.type);
     const boxes = arm ? [...armS.boxes] : [];
     // 武器接在手上 / 背上（細格單位：位移 ×2）
     const off = arm ? pointOf(armS, 'hand') ?? HAND : [0, 0, 0];
